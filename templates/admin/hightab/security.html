@@ -4,6 +4,21 @@
 
 {% block content %}
 
+{% if not ht_user.mfa_enabled %}
+<div style="display:flex;align-items:center;gap:12px;padding:14px 16px;border-radius:10px;
+            margin-bottom:18px;border:1px solid rgba(255,77,79,.35);
+            background:rgba(255,77,79,.1);color:var(--bad);font-size:13.5px">
+  <div>
+    <b>У вашего аккаунта не включён второй фактор.</b>
+    Пока он выключен, вход в панель защищён только паролем. Включите TOTP —
+    это две минуты, и после этого панель нельзя открыть, зная один лишь пароль.
+  </div>
+  <a class="btn p" href="{% url 'accounts:totp_setup' %}" style="margin-left:auto;white-space:nowrap">
+    Включить TOTP →
+  </a>
+</div>
+{% endif %}
+
 <div class="cards">
   <div class="card {% if score >= 80 %}hi{% endif %}">
     <div class="k">Индекс защиты</div>
