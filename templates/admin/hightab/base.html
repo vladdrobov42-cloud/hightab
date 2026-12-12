@@ -96,7 +96,11 @@
            {% if item.badge %}<span class="badge">{{ item.badge }}</span>{% endif %}</a>
       {% endfor %}
       <a href="{% url 'admin:index' %}">Все разделы →</a>
-      <a href="{% url 'accounts:admin_logout' %}" style="color:var(--bad)">Выйти</a>
+      <form method="post" action="{% url 'accounts:admin_logout' %}" style="margin:0">
+        {% csrf_token %}
+        <button type="submit" style="display:block;width:100%;text-align:left;background:none;border:0;
+               color:var(--bad);font:inherit;cursor:pointer;padding:9px 10px;border-radius:8px">Выйти</button>
+      </form>
     </nav>
     <div class="me">
       <b>{{ ht_user.nickname }}</b>

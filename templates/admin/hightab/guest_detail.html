@@ -44,7 +44,7 @@
   </table>
   {% if can_edit %}
   <div style="margin-top:14px">
-    <a class="btn" href="/control-tower-7f3a/accounts/user/{{ guest.pk }}/change/">
+    <a class="btn" href="{% url 'admin:accounts_user_change' guest.pk %}">
       Открыть в редакторе →
     </a>
   </div>

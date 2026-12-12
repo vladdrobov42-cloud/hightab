@@ -45,7 +45,7 @@
       <span class="chip chip--live"><i></i> Открыто</span>
       {% if user.is_authenticated %}
         <a href="{% url 'accounts:account' %}" class="btn btn--ghost">Кабинет</a>
-        {% if user.is_staff %}<a href="/control-tower-7f3a/" class="btn btn--ghost btn--admin">Админка</a>{% endif %}
+        {% if user.is_staff %}<a href="{% url 'admin:index' %}" class="btn btn--ghost btn--admin">Админка</a>{% endif %}
       {% else %}
         <a href="{% url 'accounts:login' %}" class="btn btn--ghost">Вход</a>
         <a href="{% url 'accounts:register' %}" class="btn btn--red">Регистрация</a>

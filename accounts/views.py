@@ -268,7 +268,10 @@ def admin_login_view(request):
             # Панель открывается с обзора, а не с голого списка моделей:
             # владельцу нужны цифры за день, а не таблица «что тут есть».
             nxt = request.POST.get("next") or request.GET.get("next") or ""
-            if not nxt.startswith("/control-tower-7f3a/"):
+            admin_prefix = f"/{getattr(settings, 'ADMIN_URL_PREFIX', 'control-tower-7f3a').strip('/')}/"
+            # Проверяем не только префикс, но и что URL не содержит '//' и
+            # schème: startswith сам по себе пропустит '/admin//evil.example'.
+            if not nxt.startswith(admin_prefix) or "//" in nxt[len(admin_prefix):]:
                 nxt = reverse("ht_admin:dashboard")
             return redirect(nxt)
     return render(request, "accounts/admin_login.html", {"form": form})

@@ -603,13 +603,15 @@ class AdminQueryCleanMiddleware:
     there), so nothing is lost.
     """
 
-    ADMIN_PREFIX = "/control-tower-7f3a/"
+    @staticmethod
+    def _prefix() -> str:
+        return f"/{getattr(settings, 'ADMIN_URL_PREFIX', 'control-tower-7f3a').strip('/')}/"
 
     def __init__(self, get_response):
         self.get_response = get_response
 
     def __call__(self, request):
-        if request.path.startswith(self.ADMIN_PREFIX) and "sharecode" in request.GET:
+        if request.path.startswith(self._prefix()) and "sharecode" in request.GET:
             clean = request.GET.copy()
             del clean["sharecode"]
             clean_qs = clean.urlencode()
@@ -620,7 +622,7 @@ class AdminQueryCleanMiddleware:
 
 class AdminGateMiddleware:
     """
-    Hardening for /control-tower-7f3a/:
+    Hardening for the configurable ADMIN_URL_PREFIX:
 
     * only authenticated *staff* accounts may load any admin page;
     * optional IP allow-list (ADMIN_IP_ALLOWLIST);
@@ -635,7 +637,8 @@ class AdminGateMiddleware:
 
     def __call__(self, request):
         path = request.path
-        if path.startswith("/control-tower-7f3a/"):
+        admin_prefix = f"/{getattr(settings, 'ADMIN_URL_PREFIX', 'control-tower-7f3a').strip('/')}/"
+        if path.startswith(admin_prefix):
             ip = client_ip(request)
             if not rate_limit(f"admin:{ip}", 30, 60):
                 logger.warning("admin rate-limit hit ip=%s", ip)

@@ -150,6 +150,7 @@ TEMPLATES = [
                 "django.contrib.auth.context_processors.auth",
                 "django.contrib.messages.context_processors.messages",
                 "core.context_processors.site_context",
+                "core.context_processors.panel_context",
             ],
         },
     },
@@ -621,6 +622,12 @@ CSP_BASE_DIRECTIVES = {
     "form-action": ["'self'"],
     "script-src": ["'self'"],
     "style-src": ["'self'", "https://fonts.googleapis.com"],
+    # Инлайновые атрибуты style="..." не подпадают под nonce: CSP3 проверяет
+    # их отдельным направлением style-src-attr. Без этого браузер молча
+    # отбрасывает 100+ мелких правок в шаблонах панели (цвета, отступы,
+    # сетка), и дизайн «рассыпается» только в проде. Script по-прежнему
+    # разрешён только по nonce — style-атрибуты код не исполняют.
+    "style-src-attr": ["'unsafe-inline'"],
     "font-src": ["'self'", "https://fonts.gstatic.com", "data:"],
     "img-src": ["'self'", "data:"],
     "connect-src": ["'self'"],

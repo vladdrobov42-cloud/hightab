@@ -64,6 +64,26 @@ class UserAdmin(RoleAdminMixin, admin.ModelAdmin):
         ("Служебное", {"fields": ("created_at", "groups", "user_permissions", "password")}),
     )
 
+    def get_fieldsets(self, request, obj=None):
+        """
+        Хеш пароля — секрет даже внутри компании.
+
+        Django показывает поля «только на чтение» обычным текстом, поэтому
+        ``password`` в fieldsets означало, что support (у которого есть
+        ``view_users``, но нет ``edit_users``) видел argon2-хеш в карточке
+        гостя. Для нередактора убираем поле целиком.
+        """
+        if obj and not self.has_change_permission(request, obj):
+            base = [
+                ("Профиль", {"fields": ("nickname", "email", "phone", "age", "favourite_game")}),
+                ("Клуб", {"fields": ("balance", "role", "is_active", "is_staff", "is_superuser")}),
+                ("Безопасность", {"fields": ("email_index", "last_login_ip", "last_login",
+                                             "failed_logins", "locked_until")}),
+                ("Служебное", {"fields": ("created_at", "groups", "user_permissions")}),
+            ]
+            return base
+        return super().get_fieldsets(request, obj)
+
     @admin.display(description="Email")
     def email_masked(self, obj):
         return crypto.mask_email(obj.email)

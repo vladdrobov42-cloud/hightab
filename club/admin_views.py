@@ -237,7 +237,7 @@ def dashboard(request):
     if not request.user.mfa_enabled:
         alerts.append({"level": "bad",
                        "text": "У вашего аккаунта не включён второй фактор",
-                       "url": "/account/mfa/"})
+                       "url": reverse("accounts:mfa")})
 
     context = {
         **admin_context(request),
@@ -542,7 +542,7 @@ def search(request):
                 "kind": "Бронь", "title": f"{b.code} · PC-{b.seat.number:02d}",
                 "meta": f"{b.date:%d.%m.%Y} {b.start:%H:%M}–{b.end:%H:%M} · "
                         f"{b.get_status_display()}",
-                "url": f"/control-tower-7f3a/club/booking/{b.pk}/change/",
+                "url": reverse("admin:club_booking_change", args=[b.pk]),
             })
 
         # --- гости по точному email / телефону ---
@@ -560,7 +560,7 @@ def search(request):
             results.append({
                 "kind": "Гость", "title": u.nickname or u.masked_email,
                 "meta": f"{u.masked_email} · роль: {u.role_label}",
-                "url": f"/control-tower-7f3a/guests/{u.pk}/",
+                "url": reverse("ht_admin:guest", args=[u.pk]),
             })
 
         # --- гости по части никнейма (расшифровка в Python) ---
@@ -574,7 +574,7 @@ def search(request):
                     results.append({
                         "kind": "Гость", "title": u.nickname,
                         "meta": u.masked_email,
-                        "url": f"/control-tower-7f3a/guests/{u.pk}/",
+                        "url": reverse("ht_admin:guest", args=[u.pk]),
                     })
                     if len(results) >= 24:
                         break
@@ -586,7 +586,7 @@ def search(request):
             results.append({
                 "kind": "Новость", "title": n.title,
                 "meta": n.published_at.strftime("%d.%m.%Y") if n.published_at else "",
-                "url": f"/control-tower-7f3a/club/news/{n.pk}/change/",
+                "url": reverse("admin:club_news_change", args=[n.pk]),
             })
 
     if request.GET.get("format") == "json":

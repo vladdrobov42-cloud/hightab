@@ -1,0 +1,46 @@
+{% extends "admin/base.html" %}
+{% load static i18n %}
+
+{% block title %}{% if subtitle %}{{ subtitle }} · {% endif %}{% if title %}{{ title }} · {% endif %}HIGHTAB{% endblock %}
+
+{% block extrastyle %}
+  {{ block.super }}
+  <link rel="stylesheet" href="{% static 'css/admin_panel.css' %}">
+{% endblock %}
+
+{% block dark-mode-vars %}{% endblock %}
+
+{% block branding %}
+  <div id="site-name">HIGHTAB <b style="color:var(--ht-accent)">·</b>
+    <span style="color:var(--ht-muted);font-weight:500">панель</span></div>
+{% endblock %}
+
+{% block nav-sidebar %}
+  {# Штатный сайдбар Django скрыт CSS: используем тот же навигатор, что и в обзоре. #}
+{% endblock %}
+
+{% block nav-global %}
+  {% if not is_popup %}
+  <aside id="ht-side">
+    <div class="brand">HIGHTAB <b>·</b> <span>панель</span></div>
+    <a class="q" href="{% url 'ht_admin:search' %}">
+      <span>Поиск</span><kbd>⌘K</kbd>
+    </a>
+    <nav>
+      {% for item in ht_nav %}
+        <a href="{{ item.url }}"
+           class="{% if item.active %}on{% endif %}{% if not item.allowed %} dim{% endif %}"
+           {% if not item.allowed %}title="Недоступно для роли «{{ ht_role }}»"{% endif %}>{{ item.label }}
+           {% if item.badge %}<span class="badge">{{ item.badge }}</span>{% endif %}</a>
+      {% endfor %}
+      <a href="{% url 'admin:index' %}" class="on">Все разделы</a>
+      <form method="post" action="{% url 'accounts:admin_logout' %}" style="margin:0">
+        {% csrf_token %}
+        <button type="submit" style="display:block;width:100%;text-align:left;background:none;border:0;
+               color:#ff4d4f;font:inherit;cursor:pointer;padding:9px 10px;border-radius:8px">Выйти</button>
+      </form>
+    </nav>
+    <div class="me"><b>{{ ht_user.nickname|default:user.get_username }}</b> {{ ht_role|default:"администратор" }}</div>
+  </aside>
+  {% endif %}
+{% endblock %}
