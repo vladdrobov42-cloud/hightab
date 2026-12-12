@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+{% block title %}Политика безопасности — HIGHTAB{% endblock %}
+{% block content %}
+<section class="page-head">
+  <div class="shell">
+    <p class="eyebrow"><span></span> БЕЗОПАСНОСТЬ</p>
+    <h1>Политика безопасности</h1>
+    <p class="page-head__lead">Мы храним данные гостей в зашифрованном виде и относимся к сообщениям об уязвимостях как к срочной задаче, а не как к жалобе.</p>
+  </div>
+</section>
+
+<section class="sec">
+  <div class="shell" style="max-width:820px">
+    <div class="panel">
+      <h2 style="margin-top:0">Куда сообщать</h2>
+      <p>
+        Пишите на <a href="{{ contact }}">{{ contact }}</a>. machine-readable-адрес для сканеров лежит в
+        <a href="{% url 'security_txt' %}">/.well-known/security.txt</a>.
+      </p>
+      <p class="f__hint">
+        Пожалуйста, не публикуйте находку в публичном issue до тех пор, пока мы не подтвердим исправление.
+      </p>
+    </div>
+
+    <div class="panel">
+      <h2 style="margin-top:0">Что мы просим сделать</h2>
+      <ul>
+        <li>Опишите шаги воспроизведения — достаточно одного минимального примера.</li>
+        <li>Не выгружайте данные других гостей и не меняйте чужие брони.</li>
+        <li>Не проводите нагрузочные атаки: они мешают работе клуба.</li>
+      </ul>
+    </div>
+
+    <div class="panel">
+      <h2 style="margin-top:0"> Что делаем мы</h2>
+      <ul>
+        <li>Подтверждаем получение в течение <b>1 рабочего дня</b>.</li>
+        <li>Оцениваем Severity и исправляем critical/high в приоритетном порядке.</li>
+        <li>Сообщаем автору о результате и, по согласованию, благодарим публично.</li>
+      </ul>
+    </div>
+
+    <div class="panel">
+      <h2 style="margin-top:0">Технические меры</h2>
+      <p class="f__hint">
+        Пароли — Argon2id, вход персонала — TOTP или passkey, персональные данные — AES-256-GCM
+        с envelope-шифрованием, поиск по контактам — через blind index. Трафик принудительно HTTPS
+        (HSTS + preload), заголовки CSP и WAF включены, действия персонала пишутся в журнал с
+        HMAC-цепочкой. Детали — в <code>SECURITY.md</code> репозитория.
+      </p>
+    </div>
+  </div>
+</section>
+{% endblock %}

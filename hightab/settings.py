@@ -83,6 +83,12 @@ if DEBUG:
     CSRF_TRUSTED_ORIGINS += ["https://localhost:8443", "https://127.0.0.1:8443"]
 CSRF_TRUSTED_ORIGINS = list(dict.fromkeys(CSRF_TRUSTED_ORIGINS))
 
+# Канонический публичный адрес. Объявлен в render.yaml, но раньше в коде не
+# использовался — из-за этого security.txt отдавал заглушку example.com.
+# Значение задаётся один раз при деплое; здесь только нормализация.
+PUBLIC_HOST = env("PUBLIC_HOST", "").strip().rstrip("/")
+PUBLIC_URL = f"https://{PUBLIC_HOST}" if PUBLIC_HOST else ""
+
 # The container always runs behind a TLS-terminating reverse proxy.
 USE_X_FORWARDED_HOST = True
 USE_X_FORWARDED_PORT = True

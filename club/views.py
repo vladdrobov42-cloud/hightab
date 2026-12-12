@@ -249,6 +249,20 @@ def news_list(request):
     return render(request, "club/news.html", {"news": News.objects.filter(is_published=True)})
 
 
+def security_policy(request):
+    """
+    Политика безопасности для людей и сканеров (RFC 9116 `Policy:`).
+
+    Рассказываем, куда сообщать об уязвимости и чего ожидать по срокам.
+    Контакт берём из настроек, чтобы страница и security.txt не расходились.
+    """
+    from django.conf import settings
+
+    return render(request, "club/security_policy.html", {
+        "contact": getattr(settings, "SECURITY_CONTACT", "") or "mailto:security@example.com",
+    })
+
+
 def not_found(request, exception=None):
     return render(request, "club/404.html", status=404)
 

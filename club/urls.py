@@ -14,4 +14,5 @@ urlpatterns = [
     path("api/slots/", views.api_slots, name="api_slots"),
     path("contacts/", views.contacts, name="contacts"),
     path("news/", views.news_list, name="news"),
+    path("security-policy/", views.security_policy, name="security_policy"),
 ]

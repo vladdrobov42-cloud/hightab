@@ -110,6 +110,16 @@ check(15, "CSP + nosniff + referrer на сайте",
       "content-security-policy" in h and h.get("x-content-type-options") == "nosniff"
       and "referrer-policy" in h)
 
+# 15b — security.txt must not advertise example.com as its canonical home
+r = anon.get("/.well-known/security.txt")
+body = r.content.decode()
+check(30, "security.txt без заглушки example.com",
+      all("example.com" not in line for line in body.splitlines()
+          if line.startswith("Canonical:") or line.startswith("Policy:"))
+      and "Canonical:" in body and "Policy:" in body,
+      " / ".join(line for line in body.splitlines()
+                 if line.startswith(("Canonical:", "Policy:"))))
+
 # ------------------------------------------------------------------ admin gate
 # 16 — anonymous can't reach panel
 r = anon.get(PANEL)
@@ -161,7 +171,7 @@ check(28, "цепочка аудита цела", v.get("ok") is True, str(v.get
 r = anon.get("/news/?q=%24%7Bjndi%3Aldap%3A%2F%2Fevil%7D")
 check(29, "WAF блокирует JNDI", r.status_code == 403, f"HTTP {r.status_code}")
 
-# 30 — admin login accepts a recovery code
+# 32 — admin login accepts a recovery code
 secret = mfa.generate_totp_secret()
 mfa.TOTPSecret = __import__("accounts.models", fromlist=["TOTPSecret"]).TOTPSecret
 from accounts.models import TOTPSecret, RecoveryCode  # noqa: E402
@@ -174,7 +184,7 @@ RecoveryCode.objects.create(user=owner, code_hash=mfa.hash_recovery_code(code))
 c2 = Client()
 r = c2.post("/account/admin-login/",
            {"email": "owner@hightab.by", "password": "Str0ng-Smoke-Passphrase-9x!", "totp": code})
-check(30, "вход в панель по коду восстановления", r.status_code == 302,
+check(32, "вход в панель по коду восстановления", r.status_code == 302,
       f"HTTP {r.status_code}")
 
 failed = [x for x in results if not x[2]]
