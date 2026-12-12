@@ -256,6 +256,40 @@ else:
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
 # --------------------------------------------------------------------------
+# cache — shared between gunicorn workers
+# --------------------------------------------------------------------------
+# Счётчики лимитов и прочие короткоживущие данные должны быть видны всем
+# воркерам, иначе лимит умножается на их число (в проде три) и обнуляется
+# при перезапуске. По умолчанию LocMemCache живёт внутри процесса — для
+# одного контейнера это неверно, поэтому берём таблицу в той же базе.
+#
+# Таблица создаётся миграцией: ``manage.py createcachetable``. Она уже
+# вызывается в ``entrypoint.sh`` перед стартом, поэтому деплой ничего
+# дополнительно не требует.
+#
+# При появлении Redis достаточно поставить ``CACHE_URL=redis://...`` —
+# интерфейс ``core.ratelimit`` от бэкенда не зависит.
+CACHE_URL = env("CACHE_URL", "")
+if CACHE_URL.startswith("redis://") or CACHE_URL.startswith("rediss://"):
+    CACHES = {
+        "default": {
+            "BACKEND": "django.core.cache.backends.redis.RedisCache",
+            "LOCATION": CACHE_URL,
+            "KEY_PREFIX": "hightab",
+        }
+    }
+else:
+    CACHES = {
+        "default": {
+            "BACKEND": "django.core.cache.backends.db.DatabaseCache",
+            "LOCATION": "django_cache",
+            "KEY_PREFIX": "hightab",
+            "TIMEOUT": 300,
+            "OPTIONS": {"MAX_ENTRIES": 5000},
+        }
+    }
+
+# --------------------------------------------------------------------------
 # authentication
 # --------------------------------------------------------------------------
 AUTH_USER_MODEL = "accounts.User"

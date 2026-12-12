@@ -128,6 +128,11 @@ PY
 
 python manage.py migrate --noinput
 
+# Таблица для общего кеша (см. CACHES в settings). Идемпотентно: если таблица
+# уже есть, команда ничего не меняет. Нужна до старта gunicorn — без неё
+# счётчики лимитов не переживут перезапуск и не будут общими для воркеров.
+python manage.py createcachetable
+
 # Administrator bootstrap. ADMIN_PASSWORD is an optional *bootstrap* input: it is
 # never written to a file and never re-applied on later boots (that would undo a
 # password change made in the panel). The account itself lives in the database —

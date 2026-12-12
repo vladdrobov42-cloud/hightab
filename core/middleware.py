@@ -29,14 +29,27 @@ waf_logger = logging.getLogger("hightab.waf")
 # ===========================================================================
 # rate limiting
 # ===========================================================================
-# In-process sliding window. Good enough for a single-container deploy; a
-# multi-replica deployment should move this to Redis (same interface — see
-# ``core/ratelimit.py`` for the Redis-backed variant).
+# Лимиты считаются в общем кеше (см. ``core/ratelimit.py``), а не в памяти
+# процесса: gunicorn запускает несколько воркеров, и локальный счётчик давал
+# бы лимит, умноженный на их число. Словарь ниже остаётся как аварийный
+# запасной вариант, если кеш недоступен.
 _RL: dict[str, deque] = defaultdict(deque)
 
 
 def rate_limit(key: str, limit: int, window: int) -> bool:
-    """Return True when the caller is still under the limit."""
+    """
+    ``True`` — запрос в пределах лимита.
+
+    Считаем в общем кеше, чтобы лимит был единым для всех воркеров. Если кеш
+    недоступен, ``shared.hit`` вернёт ``True`` (fail-open) и мы дополнительно
+    проверим локальное окно: в худшем случае оно сработает отдельно в каждом
+    воркере, но перебор всё равно окажется ограничен, а не свободен.
+    """
+    from core import ratelimit as shared
+
+    if shared.cache_available():
+        return shared.hit(key, limit, window)
+
     now = time.time()
     bucket = _RL[key]
     while bucket and now - bucket[0] >= window:
