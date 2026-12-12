@@ -12,7 +12,11 @@
         <input type="hidden" name="next" value="{{ request.GET.next }}" />
         <label class="f"><span>Email администратора</span>{{ form.email }}{% if form.email.errors %}<em class="f__err">{{ form.email.errors.0 }}</em>{% endif %}</label>
         <label class="f"><span>Пароль</span>{{ form.password }}{% if form.password.errors %}<em class="f__err">{{ form.password.errors.0 }}</em>{% endif %}</label>
-        <label class="f"><span>Код 2FA (если включён)</span>{{ form.totp }}</label>
+        <label class="f"><span>Код 2FA из приложения</span>{{ form.totp }}</label>
+        <p class="f__hint" style="margin:-6px 0 14px">
+          Обязателен для администратора. Если телефон потерян — введите один из
+          кодов восстановления, сохранённых при настройке.
+        </p>
         <button class="btn btn--red btn--block btn--lg">Войти в панель</button>
       </form>
       <div class="admin-login__note">

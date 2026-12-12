@@ -226,16 +226,27 @@ def admin_login_view(request):
                           or getattr(settings, "MFA_REQUIRED_FOR_STAFF", True))
             totp = getattr(user, "totp", None)
             if needs_totp and totp and totp.confirmed:
+                second_factor = request.POST.get("totp", "").strip()
                 ok, counter = mfa.verify_totp(
-                    totp.secret, request.POST.get("totp", ""), totp.last_used_counter)
-                if not ok:
+                    totp.secret, second_factor, totp.last_used_counter)
+                if ok:
+                    totp.last_used_counter = counter
+                    totp.last_used_at = timezone.now()
+                    totp.save(update_fields=["last_used_counter", "last_used_at"])
+                elif mfa.consume_recovery_code(user, second_factor):
+                    # Запасной путь: staff не пускают в обычный кабинет, поэтому
+                    # коды восстановления должны работать именно здесь — иначе
+                    # потеря телефона означала бы потерю доступа к панели.
+                    _audit("admin_recovery_code_used", request, actor=user.nickname)
+                else:
                     _audit("admin_totp_failed", request, actor=user.nickname)
-                    messages.error(request, "Неверный код двухфакторной аутентификации.")
+                    messages.error(
+                        request,
+                        "Неверный код. Введите код из приложения или один из "
+                        "кодов восстановления.",
+                    )
                     return render(request, "accounts/admin_login.html",
                                   {"form": form}, status=403)
-                totp.last_used_counter = counter
-                totp.last_used_at = timezone.now()
-                totp.save(update_fields=["last_used_counter", "last_used_at"])
             elif needs_totp and not user.has_passkeys:
                 _audit("admin_mfa_required", request, actor=user.nickname)
                 messages.error(
