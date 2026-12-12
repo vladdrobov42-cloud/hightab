@@ -89,6 +89,11 @@ def mfa_overview(request):
     totp = TOTPSecret.objects.filter(user=request.user).first()
     passkeys = Passkey.objects.filter(user=request.user)
     sessions = DeviceSession.objects.filter(user=request.user, revoked_at__isnull=True)
+    # Коды показываются ровно один раз: после первого рендера удаляем их из
+    # сессии, чтобы при обновлении страницы они не висели в браузере.
+    new_codes = request.session.pop("new_recovery_codes", None)
+    if new_codes is not None:
+        request.session.modified = True
     return render(
         request,
         "accounts/mfa.html",
@@ -99,6 +104,7 @@ def mfa_overview(request):
             "sessions": sessions,
             "recovery_codes_left": RecoveryCode.objects.filter(
                 user=request.user, used_at__isnull=True).count(),
+            "new_recovery_codes": new_codes,
             "password_form": PasswordChangeForm(user=request.user),
             "mfa_required": request.user.mfa_required(),
         },
@@ -145,8 +151,10 @@ def totp_setup(request):
                 request.user.mfa_enabled = True
                 request.user.save(update_fields=["mfa_enabled"])
                 request.session.pop("totp_pending_secret", None)
+                # Коды изначальной настройки показываем на странице безопасности
+                # ровно один раз — тот же механизм, что и при регенерации.
+                request.session["new_recovery_codes"] = _issue_recovery_codes(request.user)
                 request.session.modified = True
-                _issue_recovery_codes(request.user)
                 messages.success(request, "Двухфакторная аутентификация включена.")
                 return redirect("accounts:mfa")
             messages.error(request, "Неверный код. Проверьте время на телефоне.")

@@ -79,6 +79,22 @@
           <p class="f__hint">Осталось кодов восстановления: {{ recovery_codes_left }}</p>
         {% endif %}
 
+        {% if new_recovery_codes %}
+          <div class="form-card" style="margin-top:20px;border-color:var(--red)">
+            <h2 class="form-card__title">Коды восстановления — сохраните сейчас</h2>
+            <p class="f__hint" style="margin-bottom:12px">
+              Показываются один раз. Каждый код можно использовать только один раз.
+              Храните их вне браузера — например, в менеджере паролей или распечатке.
+            </p>
+            <div class="codes" style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;
+                        font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:14px">
+              {% for code in new_recovery_codes %}
+                <span style="padding:8px 10px;border:1px solid var(--line2);border-radius:var(--r)">{{ code }}</span>
+              {% endfor %}
+            </div>
+          </div>
+        {% endif %}
+
         <!-- ================= sessions ================= -->
         <div class="sec__head" style="margin:40px 0 20px">
           <div><h2>Активные сессии</h2></div>
