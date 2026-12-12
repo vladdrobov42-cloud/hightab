@@ -1,0 +1,278 @@
+"""
+Views for guests (registration / login / cabinet) and the admin gate.
+
+Session handling
+----------------
+* ``login()`` is always followed by ``session.cycle_key()`` — the session id
+  changes on every privilege change, which defeats session fixation.
+* When a user has MFA enabled, the login stops at the MFA challenge view and
+  the account is only authenticated after the second factor succeeds.
+* A successful login registers a ``DeviceSession`` so the user can see and
+  revoke their active devices.
+"""
+from __future__ import annotations
+
+import logging
+
+from django.conf import settings
+from django.contrib import messages
+from django.contrib.auth import login, logout
+from django.contrib.auth.decorators import login_required
+from django.http import HttpResponseRedirect
+from django.shortcuts import redirect, render
+from django.urls import reverse
+from django.utils import timezone
+from django.views.decorators.cache import never_cache
+from django.views.decorators.debug import sensitive_post_parameters
+from django.views.decorators.http import require_http_methods
+
+from accounts.forms import AdminLoginForm, LoginForm, ProfileForm, RegisterForm
+from club.models import AuditLog, Booking
+from core import mfa
+from core.middleware import client_ip, rate_limit, subnet_of
+
+logger = logging.getLogger("django.security")
+
+
+def _audit(event: str, request, actor: str = "", details: str = "") -> None:
+    try:
+        AuditLog.objects.create(event=event, actor=actor[:120], ip=client_ip(request),
+                               details=details[:400])
+    except Exception:  # noqa: BLE001 - never break a request because of logging
+        logger.exception("audit log failed")
+
+
+def _safe_next(request, fallback: str = "/account/") -> str:
+    nxt = request.POST.get("next") or request.GET.get("next") or ""
+    if nxt.startswith("/") and not nxt.startswith("//"):
+        return nxt
+    return fallback
+
+
+def _rate_key(prefix: str, request, extra: str = "") -> str:
+    ip = client_ip(request)
+    return f"{prefix}:{ip}:{subnet_of(ip)}:{extra}"
+
+
+# ---------------------------------------------------------------- registration
+@sensitive_post_parameters("password", "password2")
+@require_http_methods(["GET", "POST"])
+def register_view(request):
+    if request.user.is_authenticated:
+        return redirect("accounts:account")
+
+    form = RegisterForm(request.POST or None)
+    if request.method == "POST":
+        limit = int(getattr(settings, "RATE_LIMIT_REGISTER", 5))
+        if not rate_limit(_rate_key("reg", request), limit, 3600):
+            messages.error(request, "Слишком много попыток регистрации. Попробуйте позже.")
+            _audit("register_rate_limited", request)
+            return render(request, "accounts/register.html",
+                          {"form": form, "mode": "register"}, status=429)
+        if form.is_valid():
+            user = form.save()
+            # rotate the session id — session fixation defence
+            request.session.cycle_key()
+            login(request, user, backend="accounts.backends.EmailBackend")
+            mfa.register_device_session(request, user)
+            _audit("register", request, actor=user.nickname)
+            messages.success(request, "Карта гостя создана. +60 бонусных минут начислено.")
+            return redirect("accounts:account")
+        messages.error(request, "Проверьте выделенные поля.")
+    return render(request, "accounts/register.html", {"form": form, "mode": "register"})
+
+
+# ---------------------------------------------------------------------- login
+@sensitive_post_parameters("password")
+@require_http_methods(["GET", "POST"])
+def login_view(request):
+    if request.user.is_authenticated:
+        return redirect("accounts:account")
+
+    form = LoginForm(request.POST or None)
+    if request.method == "POST":
+        limit = int(getattr(settings, "RATE_LIMIT_LOGIN", 10))
+        if not rate_limit(_rate_key("login", request), limit, 600):
+            messages.error(request, "Слишком много попыток входа. Подождите 10 минут.")
+            _audit("login_rate_limited", request, details=request.POST.get("email", "")[:60])
+            return render(request, "accounts/register.html",
+                          {"form": form, "mode": "login"}, status=429)
+
+        if form.is_valid():
+            from django.contrib.auth import authenticate
+
+            user = authenticate(
+                request,
+                username=form.cleaned_data["email"],
+                password=form.cleaned_data["password"],
+            )
+            if user is not None:
+                # Staff accounts must pass the admin door, not this one: a
+                # stolen operator password should never yield a session with
+                # panel rights, and this route has no second-factor step.
+                if user.is_staff:
+                    _audit("login_staff_redirected_to_admin", request, actor=user.nickname)
+                    return redirect("accounts:admin_login")
+
+                # MFA gate: the account is only authenticated after the 2nd factor
+                if user.mfa_required() and user.mfa_ready:
+                    request.session["ht_mfa_pending"] = user.pk
+                    request.session.modified = True
+                    _audit("mfa_challenge", request, actor=user.nickname)
+                    return redirect("accounts:mfa_challenge")
+
+                request.session.cycle_key()
+                login(request, user, backend="accounts.backends.EmailBackend")
+                user.last_login_ip = client_ip(request)
+                user.save(update_fields=["last_login_ip"])
+                mfa.register_device_session(request, user)
+                _audit("login", request, actor=user.nickname)
+                messages.success(request, f"С возвращением, {user.nickname}.")
+                return HttpResponseRedirect(_safe_next(request))
+            _audit("login_failed", request, details=form.cleaned_data["email"][:60])
+            messages.error(request, "Неверный email или пароль, либо аккаунт временно заблокирован.")
+    return render(request, "accounts/register.html", {"form": form, "mode": "login"})
+
+
+@require_http_methods(["POST", "GET"])
+def logout_view(request):
+    if request.user.is_authenticated:
+        _audit("logout", request, actor=request.user.nickname)
+        # drop the device session record too
+        from accounts.models import DeviceSession
+
+        if request.session.session_key:
+            DeviceSession.objects.filter(
+                session_key=request.session.session_key, user=request.user
+            ).update(revoked_at=timezone.now())
+    logout(request)
+    messages.info(request, "Вы вышли из аккаунта.")
+    return redirect("club:home")
+
+
+# -------------------------------------------------------------------- cabinet
+@login_required
+@never_cache
+def account_view(request):
+    if request.method == "POST":
+        form = ProfileForm(request.POST, instance=request.user)
+        if form.is_valid():
+            form.save()
+            messages.success(request, "Профиль обновлён")
+            return redirect("accounts:account")
+    else:
+        form = ProfileForm(instance=request.user)
+
+    bookings = (
+        Booking.objects.filter(guest=request.user)
+        .select_related("seat")
+        .order_by("-date", "-start")[:20]
+    )
+    return render(
+        request,
+        "accounts/account.html",
+        {
+            "form": form,
+            "bookings": bookings,
+            "active_count": Booking.objects.filter(
+                guest=request.user, status__in=["pending", "confirmed"]
+            ).count(),
+            "mfa_ready": request.user.mfa_ready,
+            "mfa_required": request.user.mfa_required(),
+        },
+    )
+
+
+# ---------------------------------------------------------------- admin login
+@sensitive_post_parameters("password", "totp")
+@require_http_methods(["GET", "POST"])
+def admin_login_view(request):
+    if request.user.is_authenticated and request.user.is_staff:
+        return redirect("ht_admin:dashboard")
+
+    # One account, two doors. An administrator can sign in here with the very
+    # same e-mail and password as on /account/login/ — the difference is that
+    # this route additionally demands staff rights and a second factor, and
+    # the ordinary route refuses to hand out a staff session. Keeping them
+    # separate means a stolen customer password cannot reach the panel, while
+    # the operator still has exactly one account to manage.
+    from django.contrib.auth import authenticate
+
+    form = AdminLoginForm(request.POST or None)
+    if request.method == "POST":
+        ip = client_ip(request)
+        limit = int(getattr(settings, "RATE_LIMIT_ADMIN_LOGIN", 5))
+        if not rate_limit(_rate_key("admin-login", request), limit, 900):
+            _audit("admin_login_rate_limited", request, details=ip)
+            messages.error(request, "Слишком много попыток. Вход заблокирован на 15 минут.")
+            return render(request, "accounts/admin_login.html", {"form": form}, status=429)
+
+        # Credentials are checked before the form's own validation, because
+        # the TOTP field is optional in the form but required once the account
+        # is known to have a confirmed second factor.
+        email = (request.POST.get("email") or "").strip()
+        password = request.POST.get("password") or ""
+        user = authenticate(request, username=email, password=password) if email and password else None
+
+        if user is None:
+            if form.is_valid():
+                _audit("admin_login_failed", request, details=email[:60])
+            messages.error(request, "Доступ запрещён.")
+        elif not user.is_staff or not user.is_active:
+            _audit("admin_login_denied_not_staff", request, details=email[:60])
+            messages.error(request, "Доступ запрещён.")
+        else:
+            needs_totp = (getattr(settings, "ADMIN_REQUIRE_TOTP", False)
+                          or getattr(settings, "MFA_REQUIRED_FOR_STAFF", True))
+            totp = getattr(user, "totp", None)
+            if needs_totp and totp and totp.confirmed:
+                ok, counter = mfa.verify_totp(
+                    totp.secret, request.POST.get("totp", ""), totp.last_used_counter)
+                if not ok:
+                    _audit("admin_totp_failed", request, actor=user.nickname)
+                    messages.error(request, "Неверный код двухфакторной аутентификации.")
+                    return render(request, "accounts/admin_login.html",
+                                  {"form": form}, status=403)
+                totp.last_used_counter = counter
+                totp.last_used_at = timezone.now()
+                totp.save(update_fields=["last_used_counter", "last_used_at"])
+            elif needs_totp and not user.has_passkeys:
+                _audit("admin_mfa_required", request, actor=user.nickname)
+                messages.error(
+                    request,
+                    "Для администратора требуется двухфакторная аутентификация. "
+                    "Войдите в личный кабинет и включите TOTP или Passkey.",
+                )
+                return render(request, "accounts/admin_login.html",
+                              {"form": form}, status=403)
+
+            request.session.cycle_key()
+            login(request, user, backend="accounts.backends.EmailBackend")
+            user.last_login_ip = ip
+            user.last_mfa_at = timezone.now()
+            user.save(update_fields=["last_login_ip", "last_mfa_at"])
+            mfa.register_device_session(request, user, mfa_verified=True)
+            _audit("admin_login", request, actor=user.nickname)
+            messages.success(request, "Доступ к панели управления открыт.")
+            # Панель открывается с обзора, а не с голого списка моделей:
+            # владельцу нужны цифры за день, а не таблица «что тут есть».
+            nxt = request.POST.get("next") or request.GET.get("next") or ""
+            if not nxt.startswith("/control-tower-7f3a/"):
+                nxt = reverse("ht_admin:dashboard")
+            return redirect(nxt)
+    return render(request, "accounts/admin_login.html", {"form": form})
+
+
+@require_http_methods(["POST"])
+def admin_logout_view(request):
+    if request.user.is_authenticated:
+        _audit("admin_logout", request, actor=request.user.nickname)
+        from accounts.models import DeviceSession
+
+        if request.session.session_key:
+            DeviceSession.objects.filter(
+                session_key=request.session.session_key, user=request.user
+            ).update(revoked_at=timezone.now())
+    logout(request)
+    messages.info(request, "Сессия администратора завершена.")
+    return redirect(reverse("accounts:admin_login"))

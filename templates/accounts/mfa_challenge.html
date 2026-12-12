@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+{% block title %}Подтверждение входа — HIGHTAB{% endblock %}
+{% block content %}
+<section class="sec" style="padding-top:140px">
+  <div class="shell">
+    <div class="auth-layout">
+      <div class="auth-copy">
+        <p class="eyebrow"><span></span> ВТОРОЙ ФАКТОР</p>
+        <h1>Подтвердите вход</h1>
+        <p class="page-head__lead">
+          Введите код из приложения-аутентификатора или один из кодов восстановления.
+        </p>
+      </div>
+
+      <div class="form-card">
+        <h2 class="form-card__title">Код подтверждения</h2>
+        <form method="post">
+          {% csrf_token %}
+          <label class="f"><span>Код (6 цифр)</span>{{ form.code }}</label>
+          <label class="f" style="flex-direction:row;align-items:center;gap:10px">
+            {{ form.use_recovery }}
+            <span style="margin:0">Использовать код восстановления</span>
+          </label>
+          {% for error in form.code.errors %}<p class="f__hint" style="color:var(--red)">{{ error }}</p>{% endfor %}
+          <button class="btn btn--red btn--block">Подтвердить</button>
+        </form>
+        <p class="f__hint">
+          Passkey — тоже второй фактор: войдите через него в разделе «Безопасность» аккаунта.
+        </p>
+      </div>
+    </div>
+  </div>
+</section>
+{% endblock %}

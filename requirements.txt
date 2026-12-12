@@ -1,0 +1,29 @@
+# Pinned to the 5.2 LTS line rather than an exact patch: the hosting sandbox
+# may run a different Python minor version, and an exact pin then fails to
+# resolve. 5.2.x is API-stable for the whole series.
+Django>=5.2,<6.0
+whitenoise==6.12.0
+psycopg2-binary==2.9.13
+gunicorn>=23.0.0,<24
+
+# --- password hashing (#1) -------------------------------------------------
+argon2-cffi>=23.1.0
+bcrypt==5.1.0
+
+# --- cryptography: AES-256-GCM, HKDF, X25519, ML-KEM (#5, #6, #7) ----------
+cryptography==51.0.1
+
+# --- MFA: TOTP (#3) and WebAuthn / passkeys (#2) ---------------------------
+pyotp>=2.9.0
+webauthn>=2.2.0
+qrcode[pil]>=7.4.2
+Pillow>=10.4.0
+
+# --- outbound HTTP for the breached-password check (#30) -------------------
+requests>=2.32.0
+
+# --- hardened XML parsing, XXE protection (#23) ---------------------------
+defusedxml>=0.7.1
+
+# --- runtime config --------------------------------------------------------
+python-dotenv>=1.0.1

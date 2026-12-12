@@ -1,0 +1,77 @@
+{% extends "base.html" %}
+{% block title %}О клубе — HIGHTAB{% endblock %}
+{% block content %}
+<section class="page-head">
+  <div class="shell">
+    <p class="eyebrow"><span></span> О КЛУБЕ</p>
+    <h1>Кодекс и пространство</h1>
+    <p class="page-head__lead">С 2019 года HIGHTAB — место, где играют всерьёз. Три зоны, приватные комнаты и турнирный зал под одной крышей.</p>
+  </div>
+</section>
+
+<section class="sec">
+  <div class="shell">
+    <div class="stats-row">
+      <div><b>64</b><span>игровых места</span></div>
+      <div><b>7</b><span>лет работы</span></div>
+      <div><b>{{ free_seats }}</b><span>свободно сейчас</span></div>
+      <div><b>120+</b><span>турниров</span></div>
+    </div>
+  </div>
+</section>
+
+<section class="sec sec--alt">
+  <div class="shell">
+    <div class="sec__head">
+      <div><p class="eyebrow"><span></span> ЗОНЫ</p><h2>Четыре формата игры</h2></div>
+    </div>
+    <div class="zones">
+      <article class="zone">
+        <span class="zone__num">01</span>
+        <h3>Standard</h3>
+        <p>44 места. Основной зал: i7-13700F, RTX 4070, 27" 240 Hz. Тишина и фокус.</p>
+      </article>
+      <article class="zone">
+        <span class="zone__num">02</span>
+        <h3>Tournament</h3>
+        <p>12 мест. i9-14900K, RTX 4080, 24.5" 360 Hz, звукоизоляция и отдельный вход.</p>
+      </article>
+      <article class="zone">
+        <span class="zone__num">03</span>
+        <h3>VIP Room</h3>
+        <p>3 комнаты на 2–6 человек. Диван, мини-бар, кондиционер, свой администратор.</p>
+      </article>
+      <article class="zone">
+        <span class="zone__num">04</span>
+        <h3>Console</h3>
+        <p>PS5 Slim, 65" 4K 120 Hz, DualSense. Для компании и файтингов.</p>
+      </article>
+    </div>
+  </div>
+</section>
+
+<section class="sec">
+  <div class="shell split">
+    <div>
+      <p class="eyebrow"><span></span> КОДЕКС</p>
+      <h2>Пять правил</h2>
+      <ol class="rules">
+        <li><b>01</b> Уважение к гостям и персоналу.</li>
+        <li><b>02</b> Еда и напитки — только из бара.</li>
+        <li><b>03</b> Настройки ПК — через администратора.</li>
+        <li><b>04</b> Читы — мгновенная блокировка.</li>
+        <li><b>05</b> 14+; до 18 — согласие родителей.</li>
+      </ol>
+    </div>
+    <div class="infobox infobox--big">
+      <h3>Режим работы</h3>
+      <div><span>Пн–Чт</span><b>10:00 — 00:00</b></div>
+      <div><span>Пт–Вс</span><b>10:00 — 02:00</b></div>
+      <div><span>Праздники</span><b>12:00 — 02:00</b></div>
+      <h3 style="margin-top:24px">Контакты</h3>
+      <div><span>Телефон</span><b><a href="tel:{{ SUPPORT_PHONE_TEL }}">{{ SUPPORT_PHONE }}</a></b></div>
+      <div><span>Почта</span><b><a href="mailto:{{ SUPPORT_EMAIL }}">{{ SUPPORT_EMAIL }}</a></b></div>
+    </div>
+  </div>
+</section>
+{% endblock %}

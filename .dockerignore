@@ -1,0 +1,40 @@
+# Docker build context: only what the image actually needs.
+# Anything listed here is invisible to `docker build`, so a stray secret on a
+# developer machine can never end up baked into a layer.
+
+# --- dependencies and build artefacts ------------------------------------
+.venv
+venv
+__pycache__
+*.pyc
+*.pyo
+staticfiles
+media
+*.sqlite3
+db.sqlite3
+
+# --- secrets -------------------------------------------------------------
+.env
+.env.*
+!.env.example
+RENDER-ENV.txt
+*.key
+*.pem
+secrets/
+secret/
+credentials.json
+service-account*.json
+
+# --- runtime state -------------------------------------------------------
+# var/ holds generated key material (django.key, field.key, keyring.json).
+# The Supabase CA lives in certs/ precisely so it survives this exclusion.
+var/
+
+# --- VCS / editor / OS ---------------------------------------------------
+.git
+.gitignore
+.github
+.zap
+.DS_Store
+.idea
+.vscode

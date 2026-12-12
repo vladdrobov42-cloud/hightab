@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% block title %}500 — HIGHTAB{% endblock %}
+{% block content %}
+<section class="err">
+  <div class="shell err__in">
+    <span class="err__code">500</span>
+    <h1>Что-то пошло не так</h1>
+    <p>Ошибка на сервере. Мы уже знаем о ней. Попробуйте обновить страницу.</p>
+    <a href="{% url 'club:home' %}" class="btn btn--red">На главную</a>
+  </div>
+</section>
+{% endblock %}

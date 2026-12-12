@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+{% block title %}Контакты — HIGHTAB{% endblock %}
+{% block content %}
+<section class="page-head">
+  <div class="shell">
+    <p class="eyebrow"><span></span> КОНТАКТЫ</p>
+    <h1>Связаться с клубом</h1>
+    <p class="page-head__lead">Заказы, техподдержка, турниры — звоните или пишите. Отвечаем в течение рабочего дня.</p>
+  </div>
+</section>
+
+<section class="sec">
+  <div class="shell contact-layout">
+    <div class="contact-cards">
+      <a class="contact-card" href="tel:{{ SUPPORT_PHONE_TEL }}">
+        <span class="contact-card__ico">📞</span>
+        <span class="contact-card__label">Заказы и бронь</span>
+        <b>{{ SUPPORT_PHONE }}</b>
+        <small>Ежедневно 10:00 — 02:00</small>
+      </a>
+      <a class="contact-card" href="mailto:{{ SUPPORT_EMAIL }}">
+        <span class="contact-card__ico">✉</span>
+        <span class="contact-card__label">Техподдержка</span>
+        <b>{{ SUPPORT_EMAIL }}</b>
+        <small>Ответ в течение дня</small>
+      </a>
+      <div class="contact-card">
+        <span class="contact-card__ico">◈</span>
+        <span class="contact-card__label">Адрес</span>
+        <b>ул. Кирова, 12</b>
+        <small>2 этаж, вход со двора</small>
+      </div>
+    </div>
+
+    <form method="post" class="form-card">
+      {% csrf_token %}
+      <h2 class="form-card__title">Написать нам</h2>
+      <label class="f"><span>Имя</span>{{ form.name }}{% if form.name.errors %}<em class="f__err">{{ form.name.errors.0 }}</em>{% endif %}</label>
+      <label class="f"><span>Телефон или email</span>{{ form.contact }}{% if form.contact.errors %}<em class="f__err">{{ form.contact.errors.0 }}</em>{% endif %}</label>
+      <label class="f"><span>Тема</span>{{ form.topic }}</label>
+      <label class="f"><span>Сообщение</span>{{ form.message }}{% if form.message.errors %}<em class="f__err">{{ form.message.errors.0 }}</em>{% endif %}</label>
+      <div class="hp">{{ form.website }}</div>
+      <button type="submit" class="btn btn--red btn--block btn--lg">Отправить</button>
+      <p class="f__hint">Сообщение хранится в зашифрованном виде и видно только администраторам.</p>
+    </form>
+  </div>
+</section>
+{% endblock %}

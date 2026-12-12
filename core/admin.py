@@ -1,0 +1,112 @@
+from django.apps import apps
+from django.contrib import admin
+from django.contrib.auth import get_user_model
+from django.utils.html import format_html
+
+from core import crypto
+
+admin.site.site_header = "HIGHTAB · Панель управления"
+admin.site.site_title = "HIGHTAB Admin"
+admin.site.index_title = "Клуб"
+
+
+class RoleAdminMixin:
+    """
+    Ограничение админки по роли, а не по флагам модели.
+
+    Django по умолчанию даёт любому ``is_staff`` полный доступ ко всем
+    разделам. Для клуба это слишком грубо: менеджеру нужны брони и места,
+    но не журнал безопасности и не тарифы; поддержке — только чтение.
+    Пара атрибутов на классе описывает это без правки каждого метода.
+    """
+
+    capability_view = "view_bookings"
+    capability_edit = "edit_bookings"
+
+    def _allowed(self, request, capability):
+        user = request.user
+        if not user.is_active or not user.is_staff:
+            return False
+        # Суперпользователь Django не обходится: роль остаётся источником
+        # истины, иначе один забытый флаг открывает всё.
+        return user.can(capability)
+
+    def has_module_permission(self, request):
+        return self._allowed(request, self.capability_view)
+
+    def has_view_permission(self, request, obj=None):
+        return self._allowed(request, self.capability_view)
+
+    def has_add_permission(self, request):
+        return self._allowed(request, self.capability_edit)
+
+    def has_change_permission(self, request, obj=None):
+        return self._allowed(request, self.capability_edit)
+
+    def has_delete_permission(self, request, obj=None):
+        return self._allowed(request, self.capability_edit)
+
+
+@admin.register(get_user_model())
+class UserAdmin(RoleAdminMixin, admin.ModelAdmin):
+    capability_view = "view_users"
+    capability_edit = "edit_users"
+    list_display = ("nickname", "email_masked", "phone_masked", "role", "balance",
+                    "is_active", "is_staff", "created_at")
+    list_filter = ("role", "is_active", "is_staff", "is_superuser")
+    search_fields = ("nickname", "email_index")
+    ordering = ("-created_at",)
+    readonly_fields = ("email_index", "created_at", "last_login", "last_login_ip")
+    fieldsets = (
+        ("Профиль", {"fields": ("nickname", "email", "phone", "age", "favourite_game")}),
+        ("Клуб", {"fields": ("balance", "role", "is_active", "is_staff", "is_superuser")}),
+        ("Безопасность", {"fields": ("email_index", "last_login_ip", "last_login", "failed_logins", "locked_until")}),
+        ("Служебное", {"fields": ("created_at", "groups", "user_permissions", "password")}),
+    )
+
+    @admin.display(description="Email")
+    def email_masked(self, obj):
+        return crypto.mask_email(obj.email)
+
+    @admin.display(description="Телефон")
+    def phone_masked(self, obj):
+        return crypto.mask_phone(obj.phone)
+
+
+class BookingAdmin(RoleAdminMixin, admin.ModelAdmin):
+    capability_view = "view_bookings"
+    capability_edit = "edit_bookings"
+    list_display = ("id", "guest", "seat", "date", "start", "end", "status", "price", "created_at")
+    list_filter = ("status", "date", "zone")
+    search_fields = ("guest__nickname",)
+    date_hierarchy = "date"
+    actions = ("confirm", "cancel", "complete")
+
+    def _audit_bulk(self, request, queryset, new_status):
+        """Массовые действия тоже пишутся в журнал — иначе они бесследны."""
+        from club.models import AuditLog
+
+        AuditLog.objects.create(
+            event="admin_bulk_status",
+            actor=(request.user.nickname or "")[:120],
+            details=f"{queryset.count()} bookings -> {new_status}"[:400],
+        )
+        queryset.update(status=new_status)
+
+    @admin.action(description="Подтвердить выбранные")
+    def confirm(self, request, queryset):
+        if not self._allowed(request, "edit_bookings"):
+            return
+        self._audit_bulk(request, queryset, "confirmed")
+
+    @admin.action(description="Отменить выбранные")
+    def cancel(self, request, queryset):
+        if not self._allowed(request, "edit_bookings"):
+            return
+        self._audit_bulk(request, queryset, "cancelled")
+
+    @admin.action(description="Завершить выбранные")
+    def complete(self, request, queryset):
+        if not self._allowed(request, "edit_bookings"):
+            return
+        self._audit_bulk(request, queryset, "completed")

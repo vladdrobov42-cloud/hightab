@@ -1,0 +1,663 @@
+"""
+Security middleware: WAF, CSP with nonces, headers, session hardening, admin gate.
+
+Everything in this module is deliberately defensive-in-depth: each layer assumes
+the one before it might have been bypassed.
+"""
+from __future__ import annotations
+
+import base64
+import hashlib
+import ipaddress
+import logging
+import re
+import secrets
+import time
+import urllib.parse
+from collections import defaultdict, deque
+
+from django.conf import settings
+from django.contrib import messages
+from django.http import HttpResponseForbidden, HttpResponseRedirect
+from django.shortcuts import redirect
+from django.urls import reverse
+
+logger = logging.getLogger("django.security")
+waf_logger = logging.getLogger("hightab.waf")
+
+
+# ===========================================================================
+# rate limiting
+# ===========================================================================
+# In-process sliding window. Good enough for a single-container deploy; a
+# multi-replica deployment should move this to Redis (same interface — see
+# ``core/ratelimit.py`` for the Redis-backed variant).
+_RL: dict[str, deque] = defaultdict(deque)
+
+
+def rate_limit(key: str, limit: int, window: int) -> bool:
+    """Return True when the caller is still under the limit."""
+    now = time.time()
+    bucket = _RL[key]
+    while bucket and now - bucket[0] >= window:
+        bucket.popleft()
+    if len(bucket) >= limit:
+        return False
+    bucket.append(now)
+    return True
+
+
+def subnet_of(ip: str) -> str:
+    """Return the /24 (IPv4) or /64 (IPv6) prefix of an address."""
+    try:
+        addr = ipaddress.ip_address(ip)
+    except ValueError:
+        return "unknown"
+    if addr.version == 4:
+        return str(ipaddress.ip_network(f"{ip}/24", strict=False))
+    return str(ipaddress.ip_network(f"{ip}/64", strict=False))
+
+
+def client_ip(request) -> str:
+    fwd = request.META.get("HTTP_X_FORWARDED_FOR")
+    if fwd:
+        return fwd.split(",")[0].strip()
+    return request.META.get("REMOTE_ADDR", "0.0.0.0")
+
+
+# ===========================================================================
+# WAF — OWASP Core Rule Set (subset)
+# ===========================================================================
+# Rules are expressed as (rule_id, compiled regex, description). They run on
+# the raw request line, headers and body so that an attack is caught before
+# Django's URL routing or form parsing ever sees it.
+class _Rule:
+    __slots__ = ("rid", "regex", "desc")
+
+    def __init__(self, rid: str, pattern: str, desc: str):
+        self.rid = rid
+        self.regex = re.compile(pattern, re.IGNORECASE)
+        self.desc = desc
+
+
+# Quote characters are declared separately so the patterns below stay readable
+# and cannot be broken by a stray backslash.
+_Q = "['\"`]"
+
+WAF_RULES: list[_Rule] = [
+    _Rule("942100",
+          r"\bunion\b.*\bselect\b|\bselect\b.*\bfrom\b.*\bwhere\b",
+          "SQL injection attempt (UNION SELECT)"),
+    _Rule("942190",
+          # boolean tautology, e.g. 1' OR '1'='1   |   1' or 'a'='a   |   1 OR 1=1
+          # The right-hand side may be a bare digit or a quoted literal, and the
+          # quote that opens it is frequently the *closing* quote of the left
+          # operand — so both sides are matched loosely on purpose.
+          r"""['"`)]\s*(?:or|and)\s*(?:['"`]\s*\w*\s*['"`]|\d+)"""
+          r"""\s*(?:=|like)\s*(?:['"`]?\s*\w*\s*['"`]?|\d+)""",
+          "SQL injection attempt (boolean tautology)"),
+    _Rule("942191",
+          r"(?:" + _Q + r")\s*(?:--|#|/\*)",
+          "SQL injection attempt (inline comment)"),
+    _Rule("942192",
+          # bare numeric tautology: "1 AND 1=1", "id=5 OR 2>1". Requires a
+          # comparison operator so ordinary phrases ("rock and roll") pass.
+          r"\b\d+\s*(?:or|and)\s*\d+\s*(?:=|>|<|>=|<=|<>|!=)\s*\d+\b",
+          "SQL injection attempt (numeric tautology)"),
+    _Rule("942370",
+          r"\b(?:sleep|benchmark|pg_sleep|waitfor\s+delay)\s*\(",
+          "SQL injection attempt (time-based)"),
+    _Rule("941100",
+          r"<\s*script|javascript\s*:|on(?:error|load|mouseover)\s*=",
+          "Cross-site scripting attempt"),
+    _Rule("941170",
+          r"document\.(?:cookie|write)|window\.(?:location|name)|"
+          r"eval\s*\(|atob\s*\(|btoa\s*\(",
+          "XSS attempt (script API)"),
+    _Rule("932100",
+          r"\b(?:etc/passwd|etc/shadow|proc/self/environ|boot\.ini|win\.ini)\b",
+          "Path traversal / local file inclusion attempt"),
+    _Rule("932105",
+          r"\.\./|\.\.\\|%2e%2e|%252e%252e",
+          "Path traversal attempt (encoded)"),
+    _Rule("933100",
+          r"/bin/(?:ba)?sh|cmd\.exe|powershell|\|nc\s|;\s*curl\s",
+          "Remote command execution attempt"),
+    _Rule("934100",
+          r"\bdrop\s+(?:table|database|schema)\b|\btruncate\s+table\b|"
+          r"\balter\s+table\b|\bgrant\s+all\b",
+          "SQL DDL attempt"),
+    _Rule("913100",
+          r"<\s*(?:iframe|object|embed|meta|link|svg|math)\b",
+          "HTML tag injection attempt"),
+    _Rule("913120",
+          # Server-side request forgery: a URL parameter pointing at the cloud
+          # metadata service or at a private / loopback / link-local address.
+          # The scheme is optional because "169.254.169.254/latest" and bare
+          # "127.0.0.1:8080" are just as effective as "http://...".
+          r"(?:^|[=/?&:(])(?:https?|gopher|file|dict|ftp)?:?/{0,3}"
+          r"(?:169\.254\.169\.254|metadata\.google\.internal|"
+          r"100\.100\.100\.200|fd00:ec2::254|"
+          r"127\.0\.0\.1|0\.0\.0\.0|\[::1\]|localhost|"
+          r"10\.\d{1,3}\.\d{1,3}\.\d{1,3}|"
+          r"192\.168\.\d{1,3}\.\d{1,3}|"
+          r"172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3})",
+          "SSRF attempt (internal or metadata address)"),
+    _Rule("944100",
+          # Log4Shell-style lookup injection: ${jndi:ldap://…}, ${lower:j}ndi,
+          # ${env:…}. Python/Django не исполняет JNDI, но такой запрос — это
+          # либо сканер, либо попытка пробить соседний сервис в той же сети.
+          # Ловить дешевле, чем объяснять инцидент.
+          r"\$\{[^}]{0,32}\}\s*(?:jndi|ldap|rmi|dns|lower|upper|env|sys):|"
+          r"\$\{jndi:",
+          "JNDI / expression-language injection attempt"),
+    _Rule("920100",
+          # Прототипное загрязнение и path override в query-строке.
+          r"__proto__|constructor\s*\[|prototype\s*\[",
+          "prototype pollution attempt"),
+]
+
+# Headers that must never carry a payload from the client into a response.
+_STRIPPED_REQUEST_HEADERS = {
+    "x-forwarded-host",
+    "x-original-url",
+    "x-rewrite-url",
+    "x-forwarded-server",
+}
+
+
+class WAFMiddleware:
+    """
+    Request-level firewall.
+
+    Blocks (HTTP 403) requests whose path, query string, headers or body match
+    a known attack pattern. Every block is written to the audit trail so an
+    operator can see what was rejected.
+    """
+
+    def __init__(self, get_response):
+        self.get_response = get_response
+        self.enabled = bool(getattr(settings, "WAF_ENABLED", True))
+        self.max_url = int(getattr(settings, "WAF_MAX_URL_LENGTH", 2048))
+        self.max_body = int(getattr(settings, "WAF_MAX_BODY_LENGTH", 1048576))
+        self.banned_ua = [ua.lower() for ua in getattr(settings, "WAF_BLOCKED_USER_AGENTS", [])]
+
+    def __call__(self, request):
+        if not self.enabled:
+            return self.get_response(request)
+
+        # 1. header sanitising — strip hop-by-hop and spoofing headers
+        for name in _STRIPPED_REQUEST_HEADERS:
+            if name in request.headers:
+                del request.headers[name]
+
+        # 2. banned user agents
+        ua = request.headers.get("User-Agent", "").lower()
+        if ua and any(bad in ua for bad in self.banned_ua):
+            return self._block(request, "910100", f"Banned user agent: {ua[:80]}")
+
+        # 3. oversized URL
+        raw_uri = request.META.get("RAW_URI", "") or request.get_full_path()
+        if len(raw_uri) > self.max_url:
+            return self._block(request, "944100", "Request URI too long")
+
+        # 4. oversized body
+        try:
+            content_length = int(request.META.get("CONTENT_LENGTH") or 0)
+        except (TypeError, ValueError):
+            content_length = 0
+        if content_length > self.max_body:
+            return self._block(request, "944100", "Request body too large")
+
+        # 5. pattern matching on path + query.
+        # A payload can arrive raw (``?q=<script>``) or percent-encoded
+        # (``?q=%3Cscript%3E``); attackers use whichever slips past. Scan the
+        # raw URI *and* its decoded forms — decoding once and twice also
+        # catches double-encoding (``%252e%252e``) which is a common bypass.
+        targets = {raw_uri}
+        decoded = raw_uri
+        for _ in range(2):
+            try:
+                nxt = urllib.parse.unquote_plus(decoded)
+            except Exception:  # noqa: BLE001
+                break
+            if nxt == decoded:
+                break
+            targets.add(nxt)
+            decoded = nxt
+        for target in targets:
+            for rule in WAF_RULES:
+                if rule.regex.search(target):
+                    return self._block(request, rule.rid, f"{rule.desc} (in URI)")
+
+        # 6. pattern matching on selected headers.
+        # Referer is deliberately *not* scanned: a browser sends the full page
+        # URL, so any site opened on localhost / 127.0.0.1 / a private address
+        # would look exactly like an SSRF payload and every form submission
+        # would be rejected. Those addresses are not user-controlled input
+        # there — they are the user's own origin.
+        for header in ("User-Agent", "X-Requested-With", "Accept-Language"):
+            value = request.headers.get(header, "")
+            if value:
+                for rule in WAF_RULES:
+                    if rule.regex.search(value):
+                        return self._block(request, rule.rid, f"{rule.desc} (in {header})")
+
+        # 7. pattern matching on the body (bounded)
+        if request.method in {"POST", "PUT", "PATCH"} and content_length <= self.max_body:
+            try:
+                body = request.body[: self.max_body].decode("utf-8", "replace")
+            except Exception:  # noqa: BLE001
+                body = ""
+            if body:
+                for rule in WAF_RULES:
+                    if rule.regex.search(body):
+                        return self._block(request, rule.rid, f"{rule.desc} (in body)")
+                # JSON/form bodies carry the same encoding problem
+                try:
+                    decoded_body = urllib.parse.unquote_plus(body)
+                except Exception:  # noqa: BLE001
+                    decoded_body = body
+                if decoded_body != body:
+                    for rule in WAF_RULES:
+                        if rule.regex.search(decoded_body):
+                            return self._block(request, rule.rid, f"{rule.desc} (in body)")
+
+        return self.get_response(request)
+
+    def _block(self, request, rule_id: str, reason: str):
+        ip = client_ip(request)
+        waf_logger.warning("WAF %s blocked ip=%s path=%s reason=%s",
+                           rule_id, ip, request.path[:120], reason)
+        try:
+            from club.models import AuditLog
+
+            AuditLog.objects.create(
+                event="waf_block",
+                actor=rule_id,
+                ip=ip,
+                details=reason[:400],
+            )
+        except Exception:  # noqa: BLE001 - never fail the request because of logging
+            pass
+        return HttpResponseForbidden(
+            "Запрос отклонён службой безопасности.",
+            content_type="text/plain; charset=utf-8",
+        )
+
+
+# ===========================================================================
+# CSP nonce + security headers
+# ===========================================================================
+class CSPNonceMiddleware:
+    """
+    Generates a per-request CSP nonce and exposes it to the templates.
+
+    A nonce lets the CSP allow *this* response's inline scripts and styles
+    while still forbidding ``unsafe-inline`` globally. Because the value
+    changes on every response, an injected script can never guess it.
+    """
+
+    def __init__(self, get_response):
+        self.get_response = get_response
+
+    def __call__(self, request):
+        nonce = base64.b64encode(secrets.token_bytes(18)).decode("ascii")
+        request.csp_nonce = nonce
+        return self.get_response(request)
+
+
+def _build_csp(nonce: str) -> str:
+    directives = dict(getattr(settings, "CSP_BASE_DIRECTIVES", {}))
+    parts = []
+    for name, values in directives.items():
+        if name == "upgrade-insecure-requests":
+            if getattr(settings, "CSP_ENABLE_UPGRADE", True):
+                parts.append(name)
+            continue
+        vals = list(values)
+        if name in {"script-src", "style-src"}:
+            vals = [v for v in vals if v != "'unsafe-inline'"]
+            vals.append(f"'nonce-{nonce}'")
+        if vals:
+            parts.append(f"{name} " + " ".join(vals))
+        else:
+            parts.append(name)
+    return "; ".join(parts)
+
+
+class SecurityHeadersMiddleware:
+    """
+    Adds a strict, nonce-based CSP and the full set of hardening headers.
+
+    Covers: CSP (no ``unsafe-inline``), HSTS + includeSubDomains + preload,
+    X-Frame-Options DENY, nosniff, Referrer-Policy, Permissions-Policy,
+    COOP/COEP/CORP.
+    """
+
+    def __init__(self, get_response):
+        self.get_response = get_response
+
+    def __call__(self, request):
+        response = self.get_response(request)
+        nonce = getattr(request, "csp_nonce", "")
+
+        response["Content-Security-Policy"] = _build_csp(nonce)
+        response["X-Content-Type-Options"] = "nosniff"
+        response["X-Frame-Options"] = "DENY"
+        response["Referrer-Policy"] = "strict-origin-when-cross-origin"
+        response["Permissions-Policy"] = getattr(settings, "PERMISSIONS_POLICY", "geolocation=()")
+        response["Cross-Origin-Opener-Policy"] = getattr(
+            settings, "CROSS_ORIGIN_OPENER_POLICY", "same-origin")
+        response["Cross-Origin-Embedder-Policy"] = getattr(
+            settings, "CROSS_ORIGIN_EMBEDDER_POLICY", "require-corp")
+        response["Cross-Origin-Resource-Policy"] = getattr(
+            settings, "CROSS_ORIGIN_RESOURCE_POLICY", "same-origin")
+        response["X-Permitted-Cross-Domain-Policies"] = "none"
+        response["X-DNS-Prefetch-Control"] = "off"
+        response["Origin-Agent-Cluster"] = "?1"
+
+        if not settings.DEBUG:
+            response["Strict-Transport-Security"] = (
+                f"max-age={getattr(settings, 'SECURE_HSTS_SECONDS', 63072000)}; "
+                "includeSubDomains; preload"
+            )
+        return response
+
+
+# ===========================================================================
+# session hardening
+# ===========================================================================
+def device_fingerprint(request) -> dict:
+    """
+    Build a stable, non-reversible fingerprint of the client.
+
+    Only coarse, non-identifying signals are used: a hash of the user agent,
+    the Accept-Language header and the /24 network prefix. Storing a raw user
+    agent would be personal data; hashing keeps the binding useful without
+    storing it.
+    """
+    ua = request.headers.get("User-Agent", "")
+    lang = request.headers.get("Accept-Language", "")[:16]
+    ip = client_ip(request)
+    octet = subnet_of(ip)
+    return {
+        "user_agent_hash": hashlib.sha256(ua.encode("utf-8")).hexdigest()[:32],
+        "accept_language": hashlib.sha256(lang.encode("utf-8")).hexdigest()[:16],
+        "ip_octet": hashlib.sha256(octet.encode("utf-8")).hexdigest()[:16],
+    }
+
+
+class SessionHardeningMiddleware:
+    """
+    Binds the session to the client device and rotates the session id on
+    privilege changes.
+
+    * On login (or when the privilege level changes) the session key is cycled —
+      this defeats session fixation.
+    * The device fingerprint is stored in the session; a mismatch on an
+      authenticated request means the session was copied to another device
+      (stolen cookie) and the session is terminated.
+    * ``ht_auth_hash`` is compared with the user's current password hash, so
+      changing the password invalidates every other session immediately.
+    """
+
+    FP_KEY = "ht_fingerprint"
+    AUTH_HASH_KEY = "ht_auth_hash"
+    PRIV_KEY = "ht_privilege"
+    STARTED_KEY = "ht_started_at"
+
+    def __init__(self, get_response):
+        self.get_response = get_response
+
+    def __call__(self, request):
+        session = request.session
+        user = getattr(request, "user", None)
+
+        if user is not None and user.is_authenticated:
+            fingerprint = device_fingerprint(request)
+
+            # 1. bind / verify the device fingerprint
+            stored = session.get(self.FP_KEY)
+            if stored is None:
+                session[self.FP_KEY] = fingerprint
+                session.modified = True
+            elif getattr(settings, "SESSION_BIND_DEVICE", True):
+                if not _fingerprint_matches(stored, fingerprint):
+                    logger.warning("session fingerprint mismatch — terminating")
+                    _audit(request, "session_fingerprint_mismatch", actor=user.email)
+                    session.flush()
+                    messages.error(request, "Сессия завершена: устройство изменилось.")
+                    return redirect("club:home")
+
+            # 2. revoke every session when the password changes
+            if getattr(settings, "SESSION_REVOKE_ON_PASSWORD_CHANGE", True):
+                current_hash = _auth_hash(user)
+                stored_hash = session.get(self.AUTH_HASH_KEY)
+                if stored_hash is None:
+                    session[self.AUTH_HASH_KEY] = current_hash
+                    session.modified = True
+                elif stored_hash != current_hash:
+                    logger.warning("password changed — revoking session")
+                    _audit(request, "session_revoked_password_change", actor=user.email)
+                    session.flush()
+                    messages.error(request, "Пароль изменён — войдите заново.")
+                    return redirect("accounts:login")
+
+            # 3. rotate the session id when the privilege level changed
+            priv = "staff" if user.is_staff else "user"
+            if session.get(self.PRIV_KEY) != priv:
+                session[self.PRIV_KEY] = priv
+                session.cycle_key()
+                session[self.FP_KEY] = fingerprint
+                session[self.AUTH_HASH_KEY] = _auth_hash(user)
+                _audit(request, "session_privilege_change", actor=user.email)
+
+            # 4. absolute lifetime.
+            # SESSION_COOKIE_AGE slides forward on every request, so an active
+            # session never expires — fine for usability, bad for a stolen
+            # cookie. The absolute cap is stamped once at login and never moved.
+            # Staff get a shorter cap: an admin session is access to money and
+            # guest PII, not to one's own profile.
+            max_age = getattr(settings, "SESSION_ABSOLUTE_MAX_AGE", 0)
+            if user.is_staff:
+                max_age = getattr(settings, "STAFF_SESSION_ABSOLUTE_MAX_AGE", max_age)
+            if max_age:
+                started = session.get(self.STARTED_KEY)
+                if started is None:
+                    session[self.STARTED_KEY] = time.time()
+                    session.modified = True
+                elif time.time() - started > max_age:
+                    logger.info("session exceeded absolute lifetime — re-auth")
+                    _audit(request, "session_absolute_timeout", actor=user.email)
+                    session.flush()
+                    messages.info(request, "Сессия истекла — войдите заново.")
+                    return redirect("accounts:login")
+
+        return self.get_response(request)
+
+
+def _fingerprint_matches(stored: dict, current: dict) -> bool:
+    """Compare fingerprints; the IP prefix may legitimately change (mobile)."""
+    for field in ("user_agent_hash", "accept_language"):
+        if stored.get(field) != current.get(field):
+            return False
+    return True
+
+
+def _auth_hash(user) -> str:
+    """
+    Stable fingerprint of the credential state.
+
+    Deliberately *not* the raw password hash: Django silently re-hashes a
+    password on login when the configured hashers change (e.g. the migration
+    from bcrypt to Argon2id), which would mutate the hash mid-request and
+    immediately revoke the session the user just created. The salt is stable
+    for a given password and only changes when the password is actually
+    replaced, which is exactly the signal we want.
+    """
+    salt = ""
+    raw = user.password or ""
+    parts = raw.split("$")
+    if len(parts) >= 3:
+        salt = parts[2]          # bcrypt / argon2 / pbkdf2 all carry a salt here
+    elif raw:
+        salt = raw
+    seed = f"{user.pk}:{user.auth_epoch}:{salt}"
+    return hashlib.sha256(seed.encode("utf-8")).hexdigest()
+
+
+def _audit(request, event: str, actor: str = "") -> None:
+    try:
+        from club.models import AuditLog
+
+        AuditLog.objects.create(event=event, actor=actor[:120],
+                                ip=client_ip(request), details="")
+    except Exception:  # noqa: BLE001
+        logger.debug("audit write failed", exc_info=True)
+
+
+# ===========================================================================
+# proxy / share-link / admin helpers
+# ===========================================================================
+class ProxyOriginMiddleware:
+    """
+    The container sits behind a TLS-terminating reverse proxy that forwards
+    ``X-Forwarded-Proto: https``. Django only trusts that header when
+    ``SECURE_PROXY_SSL_HEADER`` is configured (it is, in settings), which makes
+    ``request.is_secure()`` true — but if a deployment forgets to set it we
+    normalise the header here so CSRF origin checks still see https.
+
+    Trusted origins themselves are declared statically in settings, because
+    Django caches the parsed origin set on the middleware instance before the
+    first request; patching it per request has no effect.
+    """
+
+    def __init__(self, get_response):
+        self.get_response = get_response
+
+    def __call__(self, request):
+        proto = request.META.get("HTTP_X_FORWARDED_PROTO", "").split(",")[0].strip().lower()
+        if proto in ("http", "https") and not settings.SECURE_PROXY_SSL_HEADER:
+            request.META["HTTP_X_FORWARDED_PROTO"] = proto
+        return self.get_response(request)
+
+
+class ShareLinkMiddleware:
+    """
+    The WorkBuddy share gateway hands out links like
+    ``/?sharecode=XXXX`` and requires that code on every later request.
+    Browsers drop the query string on ordinary navigation, so we remember it in
+    the session and redirect any un-tagged GET request once to carry it along.
+    """
+
+    PARAM = "sharecode"
+    SESSION_KEY = "wb_sharecode"
+
+    def __init__(self, get_response):
+        self.get_response = get_response
+
+    def __call__(self, request):
+        code = request.GET.get(self.PARAM)
+        if code:
+            request.session[self.SESSION_KEY] = code
+            return self.get_response(request)
+
+        code = request.session.get(self.SESSION_KEY)
+        if not code or request.path.startswith("/healthz"):
+            return self.get_response(request)
+
+        if request.method == "GET":
+            query = request.GET.copy()
+            query[self.PARAM] = code
+            return HttpResponseRedirect(f"{request.path}?{query.urlencode()}")
+
+        # POST/PUT/... : the browser keeps the query string of a form's action,
+        # so this normally never triggers. If a client posts without it we
+        # rewrite the query string in place instead of redirecting (a redirect
+        # would turn the POST into a GET and silently drop the submitted data).
+        request.META["QUERY_STRING"] = f"{self.PARAM}={code}"
+        return self.get_response(request)
+
+
+class AdminQueryCleanMiddleware:
+    """
+    ``?sharecode=...`` must not reach Django's admin internals: the changelist
+    treats unknown query keys as a column lookup and bounces to ``?e=1``.
+
+    We strip the share code out of ``request.GET`` for admin paths only. The
+    code itself is already safe in the session (ShareLinkMiddleware put it
+    there), so nothing is lost.
+    """
+
+    ADMIN_PREFIX = "/control-tower-7f3a/"
+
+    def __init__(self, get_response):
+        self.get_response = get_response
+
+    def __call__(self, request):
+        if request.path.startswith(self.ADMIN_PREFIX) and "sharecode" in request.GET:
+            clean = request.GET.copy()
+            del clean["sharecode"]
+            clean_qs = clean.urlencode()
+            request.GET = clean
+            request.META["QUERY_STRING"] = clean_qs
+        return self.get_response(request)
+
+
+class AdminGateMiddleware:
+    """
+    Hardening for /control-tower-7f3a/:
+
+    * only authenticated *staff* accounts may load any admin page;
+    * optional IP allow-list (ADMIN_IP_ALLOWLIST);
+    * every denied attempt is logged with the client IP;
+    * rate limited to 30 requests / minute per IP, and mutating requests to
+      ADMIN_WRITE_RATE_LIMIT / minute — a hijacked panel session is usually
+      used to mass-delete or mass-export, which this throttles.
+    """
+
+    def __init__(self, get_response):
+        self.get_response = get_response
+
+    def __call__(self, request):
+        path = request.path
+        if path.startswith("/control-tower-7f3a/"):
+            ip = client_ip(request)
+            if not rate_limit(f"admin:{ip}", 30, 60):
+                logger.warning("admin rate-limit hit ip=%s", ip)
+                return HttpResponseForbidden("Слишком много запросов")
+
+            allow = getattr(settings, "ADMIN_IP_ALLOWLIST", [])
+            if allow and ip not in allow:
+                logger.warning("admin ip blocked ip=%s path=%s", ip, path)
+                return HttpResponseForbidden("Доступ запрещён")
+
+            if not request.user.is_authenticated:
+                messages.info(request, "Требуется вход администратора")
+                return redirect(f"{reverse('accounts:admin_login')}?next={path}")
+            if not request.user.is_staff:
+                logger.warning("admin access denied user=%s ip=%s", request.user.pk, ip)
+                return HttpResponseForbidden("Доступ только для администраторов")
+
+            # Мутирующие запросы считаем отдельно: листать список — дешево,
+            # а массовое удаление или выгрузка всей базы — нет.
+            if request.method in {"POST", "PUT", "PATCH", "DELETE"}:
+                limit = getattr(settings, "ADMIN_WRITE_RATE_LIMIT", 120)
+                if not rate_limit(f"admin-write:{ip}", limit, 60):
+                    logger.warning("admin write rate-limit ip=%s path=%s", ip, path)
+                    try:
+                        from club.models import AuditLog
+
+                        AuditLog.objects.create(
+                            event="admin_write_rate_limited",
+                            actor=(request.user.nickname or "")[:120],
+                            ip=ip,
+                            details=path[:200],
+                        )
+                    except Exception:  # noqa: BLE001
+                        pass
+                    return HttpResponseForbidden(
+                        "Слишком много изменений подряд. Подождите минуту."
+                    )
+        return self.get_response(request)

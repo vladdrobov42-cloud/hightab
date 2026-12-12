@@ -1,0 +1,219 @@
+{% extends "admin/hightab/base.html" %}
+
+{% block sub %}{{ today|date:"l, d E Y" }} · {{ ht_role }}{% endblock %}
+
+{% block content %}
+
+{% if alerts %}
+<div style="display:flex;flex-direction:column;gap:8px;margin-bottom:18px">
+  {% for a in alerts %}
+  <a href="{{ a.url }}"
+     style="display:flex;align-items:center;gap:10px;padding:10px 14px;border-radius:10px;
+            font-size:13.5px;border:1px solid {% if a.level == 'bad' %}rgba(255,77,79,.35){% else %}rgba(255,176,32,.3){% endif %};
+            background:{% if a.level == 'bad' %}rgba(255,77,79,.1){% else %}rgba(255,176,32,.08){% endif %};
+            color:{% if a.level == 'bad' %}var(--bad){% else %}var(--warn){% endif %}">
+    <span>{% if a.level == 'bad' %}●{% else %}▲{% endif %}</span>
+    <span>{{ a.text }}</span>
+    <span style="margin-left:auto;opacity:.7">→</span>
+  </a>
+  {% endfor %}
+</div>
+{% endif %}
+
+<div class="cards">
+  <div class="card hi">
+    <div class="k">Свободно сейчас</div>
+    <div class="v">{{ free_now }} <small>из {{ active_seats }}</small></div>
+  </div>
+  <div class="card">
+    <div class="k">Броней сегодня</div>
+    <div class="v">{{ bookings_today }}</div>
+  </div>
+  <div class="card">
+    <div class="k">Выручка сегодня</div>
+    <div class="v">{{ revenue_today|floatformat:0 }} <small>BYN</small></div>
+  </div>
+  <div class="card">
+    <div class="k">За 7 дней</div>
+    <div class="v">{{ revenue_week|floatformat:0 }} <small>BYN</small></div>
+  </div>
+  <div class="card">
+    <div class="k">За 30 дней</div>
+    <div class="v">{{ revenue_month|floatformat:0 }} <small>BYN</small></div>
+  </div>
+</div>
+
+{% if pending or unread_messages %}
+<div class="panel" style="border-color:rgba(255,176,32,.35)">
+  <h2 style="color:var(--warn)">Требует внимания</h2>
+  <table>
+    {% if pending %}
+    <tr>
+      <td>Неподтверждённых броней</td>
+      <td class="num"><b>{{ pending }}</b></td>
+      <td class="num"><a class="btn" href="{% url 'admin:club_booking_changelist' %}?status__exact=pending">Открыть</a></td>
+    </tr>
+    {% endif %}
+    {% if unread_messages %}
+    <tr>
+      <td>Новых сообщений с сайта</td>
+      <td class="num"><b>{{ unread_messages }}</b></td>
+      <td class="num"><a class="btn" href="{% url 'admin:club_contactmessage_changelist' %}?is_processed__exact=0">Открыть</a></td>
+    </tr>
+    {% endif %}
+  </table>
+</div>
+{% endif %}
+
+<div class="panel">
+  <h2>Выручка за 14 дней</h2>
+  {# Данные отдаём в data-атрибуте, геометрию считает скрипт ниже. #}
+  <svg id="rev-chart" viewBox="0 0 700 190" width="100%" height="190"
+       role="img" aria-label="График выручки за 14 дней"
+       data-series="{% for c in chart %}{{ c.label }}:{{ c.money }}:{{ c.count }}{% if not forloop.last %}|{% endif %}{% endfor %}">
+  </svg>
+</div>
+
+<div class="panel">
+  <h2>Загрузка по зонам сегодня</h2>
+  <table>
+    {% for z in zones %}
+    <tr>
+      <td style="width:150px">{{ z.label }}</td>
+      <td>
+        <div class="bar"><i style="width:{{ z.pct }}%"></i></div>
+      </td>
+      <td class="num" style="width:110px">{{ z.used }} / {{ z.total }}</td>
+      <td class="num" style="width:60px;color:var(--muted)">{{ z.pct }}%</td>
+    </tr>
+    {% empty %}
+    <tr><td colspan="4" style="color:var(--muted)">Нет активных мест</td></tr>
+    {% endfor %}
+  </table>
+</div>
+
+<div class="panel">
+  <h2 style="display:flex;justify-content:space-between;align-items:center">
+    Последние брони
+    {% if can_export %}
+      <a class="btn" href="{% url 'ht_admin:export' %}">Выгрузить CSV</a>
+    {% endif %}
+  </h2>
+  <table>
+    <tr>
+      <th>Код</th><th>Гость</th><th>Место</th><th>Дата</th>
+      <th>Время</th><th>Статус</th><th class="num">Сумма</th><th></th>
+    </tr>
+    {% for b in recent %}
+    <tr>
+      <td><a href="{% url 'admin:club_booking_change' b.pk %}">{{ b.code }}</a></td>
+      <td><a href="{% url 'ht_admin:guest' b.guest.pk %}">{{ b.guest.nickname }}</a></td>
+      <td>PC-{{ b.seat.number|stringformat:"02d" }}</td>
+      <td>{{ b.date|date:"d.m.Y" }}</td>
+      <td>{{ b.start|time:"H:i" }}–{{ b.end|time:"H:i" }}</td>
+      <td><span class="pill {{ b.status }}">{{ b.get_status_display }}</span></td>
+      <td class="num">{{ b.price|floatformat:0 }}</td>
+      <td style="text-align:right;white-space:nowrap">
+        {% if can_edit %}
+          {% if b.status == "pending" %}
+          <form method="post" action="{% url 'ht_admin:booking_action' b.pk %}" style="display:inline">
+            {% csrf_token %}
+            <input type="hidden" name="next" value="{{ request.path }}">
+            <input type="hidden" name="action" value="confirm">
+            <button class="btn" style="padding:3px 8px;font-size:12px">✓</button>
+          </form>
+          <form method="post" action="{% url 'ht_admin:booking_action' b.pk %}" style="display:inline">
+            {% csrf_token %}
+            <input type="hidden" name="next" value="{{ request.path }}">
+            <input type="hidden" name="action" value="cancel">
+            <button class="btn" style="padding:3px 8px;font-size:12px;color:var(--bad)">✕</button>
+          </form>
+          {% elif b.status == "confirmed" %}
+          <form method="post" action="{% url 'ht_admin:booking_action' b.pk %}" style="display:inline">
+            {% csrf_token %}
+            <input type="hidden" name="next" value="{{ request.path }}">
+            <input type="hidden" name="action" value="complete">
+            <button class="btn" style="padding:3px 8px;font-size:12px">Закрыть</button>
+          </form>
+          {% endif %}
+        {% endif %}
+      </td>
+    </tr>
+    {% empty %}
+    <tr><td colspan="8" style="color:var(--muted)">Пока нет броней</td></tr>
+    {% endfor %}
+  </table>
+</div>
+
+<script nonce="{{ request.csp_nonce }}">
+// График рисуется здесь: данные приходят из data-атрибута, геометрия
+// считается в браузере — так не нужно тащить библиотеку ради одной линии.
+(function () {
+  var svg = document.getElementById('rev-chart');
+  if (!svg) return;
+  var raw = (svg.getAttribute('data-series') || '').trim();
+  if (!raw) return;
+
+  var data = raw.split('|').map(function (chunk) {
+    var p = chunk.split(':');
+    return {label: p[0], money: parseFloat(p[1]) || 0, count: parseInt(p[2], 10) || 0};
+  });
+  if (!data.length) return;
+
+  var W = 700, H = 190, padL = 10, padR = 10, padB = 26, padT = 14;
+  var max = Math.max.apply(null, data.map(function (d) { return d.money; })) || 1;
+  var step = (W - padL - padR) / Math.max(data.length - 1, 1);
+  var y = function (v) { return padT + (H - padT - padB) * (1 - v / max); };
+  var pts = data.map(function (d, i) { return [padL + i * step, y(d.money)]; });
+
+  var NS = 'http://www.w3.org/2000/svg';
+  function el(name, attrs) {
+    var e = document.createElementNS(NS, name);
+    for (var k in attrs) e.setAttribute(k, attrs[k]);
+    return e;
+  }
+
+  svg.innerHTML = '';
+
+  var defs = el('defs', {});
+  var grad = el('linearGradient', {id: 'rev-grad', x1: 0, y1: 0, x2: 0, y2: 1});
+  grad.appendChild(el('stop', {offset: '0%', 'stop-color': '#00e5a0', 'stop-opacity': '.45'}));
+  grad.appendChild(el('stop', {offset: '100%', 'stop-color': '#00e5a0', 'stop-opacity': '0'}));
+  defs.appendChild(grad);
+  svg.appendChild(defs);
+
+  // базовая линия
+  svg.appendChild(el('line', {
+    x1: padL, y1: H - padB, x2: W - padR, y2: H - padB,
+    stroke: '#232733', 'stroke-width': 1
+  }));
+
+  var line = pts.map(function (p) { return p[0].toFixed(1) + ',' + p[1].toFixed(1); }).join(' ');
+  var area = line + ' ' + (W - padR) + ',' + (H - padB) + ' ' + padL + ',' + (H - padB);
+
+  svg.appendChild(el('polygon', {points: area, fill: 'url(#rev-grad)'}));
+  svg.appendChild(el('polyline', {
+    points: line, fill: 'none', stroke: '#00e5a0',
+    'stroke-width': 2.5, 'stroke-linejoin': 'round', 'stroke-linecap': 'round'
+  }));
+
+  pts.forEach(function (p, i) {
+    var dot = el('circle', {cx: p[0], cy: p[1], r: 3.5, fill: '#00e5a0'});
+    var tip = el('title', {});
+    tip.textContent = data[i].label + ': ' + data[i].money.toFixed(0) +
+                      ' BYN · ' + data[i].count + ' брон.';
+    dot.appendChild(tip);
+    svg.appendChild(dot);
+
+    if (i % 2 === 0 || i === data.length - 1) {
+      var lbl = el('text', {
+        x: p[0], y: H - 8, fill: '#8b93a7', 'font-size': 10, 'text-anchor': 'middle'
+      });
+      lbl.textContent = data[i].label;
+      svg.appendChild(lbl);
+    }
+  });
+})();
+</script>
+
+{% endblock %}

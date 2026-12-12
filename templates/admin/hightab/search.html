@@ -1,0 +1,42 @@
+{% extends "admin/hightab/base.html" %}
+
+{% block sub %}
+  {% if query %}Результаты по запросу «{{ query }}» — {{ results|length }}{% else %}Поиск по коду брони, email, телефону, нику и новостям{% endif %}
+{% endblock %}
+
+{% block content %}
+
+<div class="panel">
+  <form method="get" action="{% url 'ht_admin:search' %}" style="display:flex;gap:9px">
+    <input type="search" name="q" value="{{ query }}" autofocus
+           placeholder="HT-4F2A9C, гость@почта.by, +375…, турнир"
+           style="flex:1;padding:11px 14px;border-radius:9px;border:1px solid var(--line);
+                  background:var(--panel2);color:var(--text);font-size:14px;outline:none">
+    <button class="btn p" type="submit">Найти</button>
+  </form>
+  <div style="color:var(--muted);font-size:12px;margin-top:9px">
+    Email и телефон ищутся только точным совпадением: в базе они зашифрованы,
+    подстрочный поиск по шифротексту невозможен по определению.
+  </div>
+</div>
+
+{% if query %}
+<div class="panel">
+  <h2>Найдено</h2>
+  <table>
+    {% for r in results %}
+    <tr>
+      <td style="width:90px;color:var(--muted);font-size:12px">{{ r.kind }}</td>
+      <td style="width:44%"><a href="{{ r.url }}">{{ r.title }}</a></td>
+      <td style="color:var(--muted);font-size:12.5px">{{ r.meta }}</td>
+    </tr>
+    {% empty %}
+    <tr><td colspan="3" style="color:var(--muted)">
+      Ничего не найдено. Проверьте код брони или введите email целиком.
+    </td></tr>
+    {% endfor %}
+  </table>
+</div>
+{% endif %}
+
+{% endblock %}

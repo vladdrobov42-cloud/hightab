@@ -1,0 +1,116 @@
+{% load static %}<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>{% block title %}HIGHTAB — компьютерный клуб{% endblock %}</title>
+  <meta name="description" content="{% block description %}HIGHTAB — компьютерный клуб: 64 места, RTX 40-серии, 240Hz, VIP-комнаты. Онлайн-бронирование и карта гостя.{% endblock %}" />
+  <meta name="theme-color" content="#0a0a0b" />
+  <meta name="csrf-token" content="{{ csrf_token }}" />
+  <meta name="referrer" content="strict-origin-when-cross-origin" />
+  <meta name="format-detection" content="telephone=no" />
+  <meta property="og:title" content="HIGHTAB — компьютерный клуб" />
+  <meta property="og:type" content="website" />
+  <meta property="og:image" content="{% static 'img/logo-512.png' %}" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Oswald:wght@400;500;600;700&family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="{% static 'css/site.css' %}" />
+  <link rel="icon" href="{% static 'img/favicon.svg' %}" type="image/svg+xml" />
+  <link rel="alternate icon" href="{% static 'img/favicon.ico' %}" sizes="any" />
+  <link rel="apple-touch-icon" href="{% static 'img/apple-touch-icon.png' %}" />
+</head>
+<body class="{% block body_class %}{% endblock %}">
+<div class="grain" aria-hidden="true"></div>
+
+<header class="hdr" id="hdr">
+  <div class="shell hdr__in">
+    <a href="{% url 'club:home' %}" class="brand" aria-label="HIGHTAB">
+      <span class="brand__mark brand__mark--logo" aria-hidden="true">
+        <img src="{% static 'img/logo-512.png' %}" alt="" width="30" height="30" decoding="async" />
+      </span>
+      <span class="brand__text">HIGHTAB<i>.</i></span>
+    </a>
+
+    <nav class="nav" id="nav" aria-label="Основная навигация">
+      <a href="{% url 'club:home' %}" class="nav__l {% if request.resolver_match.url_name == 'home' %}is-on{% endif %}">Главная</a>
+      <a href="{% url 'club:about' %}" class="nav__l {% if request.resolver_match.url_name == 'about' %}is-on{% endif %}">О клубе</a>
+      <a href="{% url 'club:pcs' %}" class="nav__l {% if request.resolver_match.url_name == 'pcs' %}is-on{% endif %}">ПК</a>
+      <a href="{% url 'club:booking' %}" class="nav__l {% if request.resolver_match.url_name == 'booking' %}is-on{% endif %}">Забронировать</a>
+      <a href="{% url 'club:news' %}" class="nav__l {% if request.resolver_match.url_name == 'news' %}is-on{% endif %}">Новости</a>
+      <a href="{% url 'club:contacts' %}" class="nav__l {% if request.resolver_match.url_name == 'contacts' %}is-on{% endif %}">Контакты</a>
+    </nav>
+
+    <div class="hdr__act">
+      <span class="chip chip--live"><i></i> Открыто</span>
+      {% if user.is_authenticated %}
+        <a href="{% url 'accounts:account' %}" class="btn btn--ghost">Кабинет</a>
+        {% if user.is_staff %}<a href="/control-tower-7f3a/" class="btn btn--ghost btn--admin">Админка</a>{% endif %}
+      {% else %}
+        <a href="{% url 'accounts:login' %}" class="btn btn--ghost">Вход</a>
+        <a href="{% url 'accounts:register' %}" class="btn btn--red">Регистрация</a>
+      {% endif %}
+      <button class="burger" id="burger" aria-label="Меню" aria-controls="nav" aria-expanded="false"><span></span><span></span><span></span></button>
+    </div>
+  </div>
+</header>
+
+{% if messages %}
+<div class="shell flash-wrap">
+  {% for message in messages %}
+    <div class="flash flash--{{ message.tags }}">{{ message }}</div>
+  {% endfor %}
+</div>
+{% endif %}
+
+<main>{% block content %}{% endblock %}</main>
+
+<footer class="ftr">
+  <div class="shell ftr__in">
+    <div class="ftr__brand">
+      <a href="{% url 'club:home' %}" class="brand" aria-label="HIGHTAB">
+        <span class="brand__mark brand__mark--logo" aria-hidden="true">
+          <img src="{% static 'img/logo-512.png' %}" alt="" width="30" height="30" loading="lazy" decoding="async" />
+        </span>
+        <span class="brand__text">HIGHTAB<i>.</i></span>
+      </a>
+      <p>Компьютерный клуб. Дисциплина. Фокус. Победа.</p>
+    </div>
+    <div class="ftr__cols">
+      <div>
+        <h4>Разделы</h4>
+        <a href="{% url 'club:about' %}">О клубе</a>
+        <a href="{% url 'club:pcs' %}">Оборудование</a>
+        <a href="{% url 'club:booking' %}">Бронирование</a>
+        <a href="{% url 'club:news' %}">Новости</a>
+      </div>
+      <div>
+        <h4>Связь</h4>
+        <a href="tel:{{ SUPPORT_PHONE_TEL }}">{{ SUPPORT_PHONE }}</a>
+        <a href="mailto:{{ SUPPORT_EMAIL }}">{{ SUPPORT_EMAIL }}</a>
+        <span>ул. Кирова, 12</span>
+        <span>Пн–Чт 10:00–00:00 · Пт–Вс 10:00–02:00</span>
+      </div>
+      <div>
+        <h4>Доступ</h4>
+        {% if user.is_authenticated %}
+          <a href="{% url 'accounts:account' %}">Личный кабинет</a>
+          <a href="{% url 'accounts:mfa' %}">Безопасность</a>
+        {% else %}
+          <a href="{% url 'accounts:register' %}">Регистрация</a>
+          <a href="{% url 'accounts:login' %}">Вход</a>
+        {% endif %}
+        <a href="{% url 'accounts:admin_login' %}">Для администраторов</a>
+      </div>
+    </div>
+  </div>
+  <div class="shell ftr__bot">
+    <span>© 2026 HIGHTAB CLUB · Данные зашифрованы (AES-256-GCM, envelope encryption)</span>
+    <span class="ftr__sec">TLS 1.3 · Argon2id · Passkeys · TOTP · CSP · HSTS</span>
+  </div>
+</footer>
+
+<script src="{% static 'js/site.js' %}" defer></script>
+{% block scripts %}{% endblock %}
+</body>
+</html>

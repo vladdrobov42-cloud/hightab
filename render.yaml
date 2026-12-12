@@ -1,0 +1,102 @@
+# HIGHTAB — Render Blueprint
+#
+# Почему Render, а не статический хостинг: это Django-приложение с PostgreSQL
+# (Supabase), серверными сессиями, WebAuthn и неизменяемым журналом аудита.
+# Статический хостинг ничего из этого запустить не может.
+#
+# Деплой:
+#   1. Репозиторий уже на GitHub (vladdrobov42-cloud/hightab).
+#   2. Render → New → Blueprint → выбрать репозиторий → Connect.
+#   3. Заполнить поля с `sync: false` (значения — в RENDER-ENV.txt).
+#   4. Apply.
+#
+# Про тариф: `plan: free` — бесплатно, но сервис засыпает через 15 минут
+# простоя и просыпается ~40 секунд при первом заходе. База в Supabase при
+# этом не спит. Если нужен мгновенный отклик — поменяй на `starter` ($7/мес)
+# и добавь блок `disk` в конце (на free-тарифе диски недоступны).
+
+services:
+  - type: web
+    name: hightab
+    runtime: docker
+    plan: free
+    region: frankfurt
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /healthz/
+    autoDeploy: true
+    envVars:
+      # ---- ядро ----
+      - key: DEBUG
+        value: "False"
+      - key: PORT
+        value: "8000"
+      - key: GUNICORN_WORKERS
+        value: "2"
+      # Render терминирует TLS и передаёт исходную схему заголовком
+      - key: USE_X_FORWARDED_HOST
+        value: "True"
+      - key: SECURE_PROXY_SSL_HEADER
+        value: "HTTP_X_FORWARDED_PROTO,https"
+      # Разрешаем любой Host: конкретный адрес Render выдаёт только после
+      # первого деплоя, а PUBLIC_HOST ниже всё равно задаёт канонический.
+      - key: ALLOWED_HOSTS
+        value: "*"
+
+      # ---- публичный адрес (WebAuthn + CSRF) ----
+      # Впиши имя сервиса + .onrender.com. Если Render выдаст другой адрес —
+      # поправь эти две переменные после деплоя, сервис перезапустится сам.
+      - key: PUBLIC_HOST
+        sync: false          # например: hightab.onrender.com
+      - key: CSRF_TRUSTED_ORIGINS
+        sync: false          # например: https://hightab.onrender.com
+
+      # ---- секреты: задать один раз, не перегенерировать ----
+      - key: DJANGO_SECRET_KEY
+        generateValue: true
+      # Мастер-ключ заворачивает все ключи данных. Потеряешь — зашифрованные
+      # строки в Supabase больше не расшифруются. СОХРАНИ ЕГО КОПИЮ.
+      - key: MASTER_ENCRYPTION_KEY
+        sync: false
+      - key: FIELD_ENCRYPTION_KEY
+        sync: false          # то же значение, что MASTER_ENCRYPTION_KEY
+      - key: KEY_PROVIDER
+        value: "env"
+
+      # ---- база: Supabase session pooler, порт 5432 ----
+      - key: DATABASE_URL
+        sync: false
+      # verify-full проверяет сертификат сервера по приватному корню Supabase,
+      # который лежит в образе (certs/supabase-ca.crt). Если файла нет —
+      # settings.py и entrypoint.sh откатываются на "require".
+      - key: DB_SSLMODE
+        value: "verify-full"
+      - key: DB_SSLROOTCERT
+        value: "/app/certs/supabase-ca.crt"
+
+      # ---- первый администратор (создаётся один раз, живёт в БД) ----
+      - key: ADMIN_EMAIL
+        sync: false
+      - key: ADMIN_PASSWORD
+        sync: false
+      - key: ADMIN_NICKNAME
+        value: "Администратор"
+
+      # ---- переключатели безопасности ----
+      - key: WAF_ENABLED
+        value: "True"
+      - key: HIBP_ENABLED
+        value: "True"
+      - key: HIBP_FAIL_OPEN
+        value: "True"
+      # Поставь True, когда настроишь TOTP в кабинете — панель без кода
+      # станет недоступна.
+      - key: ADMIN_REQUIRE_TOTP
+        value: "False"
+      - key: MFA_REQUIRED_FOR_STAFF
+        value: "False"
+
+      # ---- контакты ----
+      - key: SUPPORT_PHONE
+        value: "+375256600092"
+      - key: SUPPORT_EMAIL
+        value: "vladdrobov42@gmail.com"

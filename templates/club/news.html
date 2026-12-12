@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% block title %}Новости — HIGHTAB{% endblock %}
+{% block content %}
+<section class="page-head">
+  <div class="shell"><p class="eyebrow"><span></span> НОВОСТИ</p><h1>Что происходит в клубе</h1></div>
+</section>
+<section class="sec">
+  <div class="shell">
+    {% for n in news %}
+      <article class="news">
+        <time>{{ n.published_at|date:"d.m.Y" }}</time>
+        <h2>{{ n.title }}</h2>
+        <p>{{ n.body|linebreaksbr }}</p>
+      </article>
+    {% empty %}
+      <p class="muted">Пока новостей нет — скоро добавим турниры и апдейты железа.</p>
+    {% endfor %}
+  </div>
+</section>
+{% endblock %}

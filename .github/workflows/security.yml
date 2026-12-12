@@ -1,0 +1,194 @@
+name: security
+
+# Security pipeline for HIGHTAB.
+#   SAST  → bandit + semgrep            (#35)
+#   SCA   → pip-audit                    (#35)
+#   SBOM  → CycloneDX                    (#35)
+#   Secrets → gitleaks                   (#36)
+#   DAST  → OWASP ZAP baseline           (#35)
+#   Config → Django deploy checklist     (#13, #14, #17)
+#
+# Everything runs on PRs and on pushes to main. A failure blocks the merge.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    # weekly re-scan: new CVEs appear against unchanged code
+    - cron: "0 4 * * 1"
+
+permissions:
+  contents: read
+  security-events: write
+  pull-requests: read
+
+jobs:
+  sast:
+    name: SAST (bandit + semgrep)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install bandit
+        run: pip install bandit[toml]
+
+      - name: bandit — Python security linter
+        run: |
+          bandit -r . \
+            -x ./.venv,./staticfiles,./migrations \
+            -ll -ii \
+            -f json -o bandit.json || true
+          python - <<'PY'
+          import json, sys
+          data = json.load(open("bandit.json"))
+          high = [r for r in data.get("results", []) if r["issue_severity"] == "HIGH"]
+          for r in high:
+              print(f"{r['filename']}:{r['line_number']} {r['test_id']} {r['issue_text']}")
+          print(f"HIGH severity findings: {len(high)}")
+          sys.exit(1 if high else 0)
+          PY
+
+      - name: semgrep — OWASP Top 10 + Django rules
+        uses: semgrep/semgrep-action@v1
+        with:
+          config: >-
+            p/owasp-top-ten
+            p/python
+            p/django
+            p/secrets
+        env:
+          SEMGREP_APP_TOKEN: ${{ secrets.SEMGREP_APP_TOKEN }}
+
+  sca:
+    name: SCA + SBOM
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install dependencies
+        run: |
+          pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install pip-audit cyclonedx-bom
+
+      - name: pip-audit — known CVEs in dependencies
+        run: pip-audit --strict --desc on
+
+      - name: CycloneDX SBOM
+        run: cyclonedx-py environment -o sbom.json --output-format json
+
+      - name: Upload SBOM
+        uses: actions/upload-artifact@v4
+        with:
+          name: sbom
+          path: sbom.json
+          retention-days: 90
+
+  secrets:
+    name: Secret scanning
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: gitleaks
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITLEAKS_CONFIG: .gitleaks.toml
+
+  django-check:
+    name: Django deployment checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install dependencies
+        run: |
+          pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: manage.py check --deploy
+        env:
+          DEBUG: "False"
+          DJANGO_SECRET_KEY: "ci-only-secret-key-not-used-anywhere-0123456789abcdef"
+          FIELD_ENCRYPTION_KEY: "ci-only-field-key-not-used-anywhere-0123456789abcdef"
+          MASTER_ENCRYPTION_KEY: "ci-only-master-key-not-used-anywhere-0123456789abcdef"
+          ALLOWED_HOSTS: "example.com"
+          DATABASE_URL: "sqlite:///ci.sqlite3"
+        run: |
+          python manage.py check --deploy --fail-level WARNING
+
+  dast:
+    name: DAST (OWASP ZAP baseline)
+    runs-on: ubuntu-latest
+    needs: [django-check]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install dependencies
+        run: |
+          pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Migrate + seed (sqlite, throwaway)
+        env:
+          DEBUG: "False"
+          DJANGO_SECRET_KEY: "ci-only-secret-key-not-used-anywhere-0123456789abcdef"
+          FIELD_ENCRYPTION_KEY: "ci-only-field-key-not-used-anywhere-0123456789abcdef"
+          MASTER_ENCRYPTION_KEY: "ci-only-master-key-not-used-anywhere-0123456789abcdef"
+          ALLOWED_HOSTS: "127.0.0.1,localhost"
+          DATABASE_URL: "sqlite:///ci.sqlite3"
+          KEY_PROVIDER: "env"
+          HIBP_ENABLED: "False"
+        run: |
+          python manage.py migrate --noinput
+          python manage.py collectstatic --noinput
+          python manage.py shell -c "
+          from club.models import Seat, Tariff
+          for i in range(1, 9):
+              Seat.objects.get_or_create(number=i, defaults={'zone': 'standard'})
+          Tariff.objects.get_or_create(code='std', defaults={'name': 'Standard', 'price_per_hour': 8})
+          "
+
+      - name: Start server
+        env:
+          DEBUG: "False"
+          DJANGO_SECRET_KEY: "ci-only-secret-key-not-used-anywhere-0123456789abcdef"
+          FIELD_ENCRYPTION_KEY: "ci-only-field-key-not-used-anywhere-0123456789abcdef"
+          MASTER_ENCRYPTION_KEY: "ci-only-master-key-not-used-anywhere-0123456789abcdef"
+          ALLOWED_HOSTS: "127.0.0.1,localhost"
+          DATABASE_URL: "sqlite:///ci.sqlite3"
+          KEY_PROVIDER: "env"
+          HIBP_ENABLED: "False"
+        run: |
+          python manage.py runserver 127.0.0.1:8000 --noreload &
+          for i in $(seq 1 30); do
+            curl -sf http://127.0.0.1:8000/healthz/ && break || sleep 1
+          done
+
+      - name: ZAP baseline scan
+        uses: zaproxy/action-baseline@v0.12.0
+        with:
+          target: "http://127.0.0.1:8000/"
+          rules_file_name: ".zap/rules.tsv"
+          cmd_options: "-a"
+          fail_action: true

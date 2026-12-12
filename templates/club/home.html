@@ -1,0 +1,142 @@
+{% extends "base.html" %}
+{% load static %}
+{% block title %}HIGHTAB — компьютерный клуб в Минске{% endblock %}
+
+{% block content %}
+<section class="hero">
+  <div class="hero__bg" aria-hidden="true">
+    <div class="hero__grid"></div>
+    <div class="hero__glow hero__glow--a"></div>
+    <div class="hero__glow hero__glow--b"></div>
+    <div class="hero__kanji">武士道</div>
+  </div>
+
+  <div class="shell hero__in">
+    <div class="hero__copy">
+      <p class="eyebrow"><span></span> КОМПЬЮТЕРНЫЙ КЛУБ · С 2019</p>
+      <h1 class="hero__h1">HIGHTAB<span class="hero__h1sub">Клуб для тех, кто играет на победу</span></h1>
+      <p class="hero__lead">
+        64 места, RTX 40-серии, мониторы 240–360 Hz и сеть 10 Gbps.
+        Забронируй место онлайн — код брони придёт сразу, оплата на месте.
+      </p>
+      <div class="hero__cta">
+        <a href="{% url 'club:booking' %}" class="btn btn--red btn--lg">Забронировать место</a>
+        <a href="{% url 'club:pcs' %}" class="btn btn--line btn--lg">Смотреть ПК</a>
+      </div>
+      <dl class="hero__stats">
+        <div><dt>64</dt><dd>игровых места</dd></div>
+        <div><dt>240<span>Hz</span></dt><dd>мониторы</dd></div>
+        <div><dt>{{ free_seats }}</dt><dd>свободно сейчас</dd></div>
+        <div><dt>10<span>G</span></dt><dd>сеть</dd></div>
+      </dl>
+    </div>
+
+    <div class="hero__side">
+      <div class="term">
+        <div class="term__bar"><i class="r"></i><i class="y"></i><i class="g"></i><span>hightab@club:~</span></div>
+        <pre class="term__body" id="termBody"></pre>
+      </div>
+      <div class="livecard">
+        <div class="livecard__row">
+          <span>Загрузка зала</span>
+          <b>{{ total_seats|add:"-"|add:free_seats }}/{{ total_seats }}</b>
+        </div>
+        <div class="meter"><i style="width:{% widthratio free_seats total_seats 100 %}%"></i></div>
+        <div class="livecard__grid" id="seatGrid" data-free="{{ free_seats }}"></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<div class="ticker" aria-hidden="true">
+  <div class="ticker__track">
+    <span>DISCIPLINE</span><i>◆</i><span>RESPECT</span><i>◆</i><span>FOCUS</span><i>◆</i><span>PRECISION</span><i>◆</i>
+    <span>DISCIPLINE</span><i>◆</i><span>RESPECT</span><i>◆</i><span>FOCUS</span><i>◆</i><span>PRECISION</span><i>◆</i>
+  </div>
+</div>
+
+<section class="sec">
+  <div class="shell">
+    <div class="sec__head">
+      <div>
+        <p class="eyebrow"><span></span> 01 / О КЛУБЕ</p>
+        <h2>Не просто зал с компьютерами</h2>
+      </div>
+      <p class="sec__lead">HIGHTAB — это кодекс. Уважение к соседу, чистое железо, отлаженная сеть и администраторы, которые знают своё дело.</p>
+    </div>
+    <div class="cards">
+      <article class="card"><span class="card__ico">⚔</span><h3>Турнирная зона</h3><p>12 мест с 360 Hz, звукоизоляция, тренер по CS2 и Dota 2, скримы по расписанию.</p></article>
+      <article class="card"><span class="card__ico">◈</span><h3>VIP-комнаты</h3><p>3 приватные комнаты на 2–6 человек: свой кондиционер, диван, мини-бар и отдельный вход.</p></article>
+      <article class="card"><span class="card__ico">▲</span><h3>Сеть 10 Gbps</h3><p>Ping до Москвы — 6 мс. Резервный канал, MikroTik, приоритизация игрового трафика.</p></article>
+      <article class="card"><span class="card__ico">●</span><h3>Кухня и бар</h3><p>Горячая еда, кофе на зерне, энергетики. Приносят прямо к месту, не останавливая игру.</p></article>
+    </div>
+  </div>
+</section>
+
+<section class="sec sec--alt">
+  <div class="shell">
+    <div class="sec__head">
+      <div>
+        <p class="eyebrow"><span></span> 02 / ТАРИФЫ</p>
+        <h2>Прозрачные цены</h2>
+      </div>
+      <p class="sec__lead">Оплата поминутная, расчёт в конце сессии. Зарегистрированным гостям — 60 бонусных минут на счёт.</p>
+    </div>
+    <div class="rates">
+      {% for t in tariffs %}
+        <article class="rate {% if t.highlight %}rate--hot{% endif %}">
+          {% if t.highlight %}<span class="rate__flag">Выбор гостей</span>{% endif %}
+          <h3>{{ t.name }}</h3>
+          <p class="rate__price">{{ t.price_per_hour|floatformat:0 }}<small>BYN / час</small></p>
+          <p class="rate__desc">{{ t.description }}</p>
+          <ul class="rate__list">
+            {% for f in t.features %}<li>{{ f }}</li>{% endfor %}
+          </ul>
+          <a href="{% url 'club:booking' %}?zone={{ t.code }}" class="btn {% if t.highlight %}btn--red{% else %}btn--line{% endif %} btn--block">Забронировать</a>
+        </article>
+      {% endfor %}
+    </div>
+  </div>
+</section>
+
+<section class="sec">
+  <div class="shell split">
+    <div>
+      <p class="eyebrow"><span></span> 03 / КОДЕКС</p>
+      <h2>Правила клуба</h2>
+      <p class="sec__lead">Кодекс HIGHTAB прост. Нарушение — предупреждение, повторное — блокировка без возврата средств.</p>
+      <ol class="rules">
+        <li><b>01</b> Уважение к гостям и персоналу. Никакой агрессии в голосовом чате.</li>
+        <li><b>02</b> Своя еда и напитки — только в баре. На месте — заказ из меню.</li>
+        <li><b>03</b> Настройки ПК не меняются без администратора. Файлы — в своей папке.</li>
+        <li><b>04</b> Читы и стороннее ПО — мгновенная блокировка.</li>
+        <li><b>05</b> Возраст 14+. До 18 лет — письменное согласие родителей.</li>
+      </ol>
+    </div>
+    <aside class="aside">
+      <blockquote class="quote">
+        <p>«Путь воина — это решимость, а не сила. Мы даём место, где решимость растёт.»</p>
+        <cite>— Манифест HIGHTAB</cite>
+      </blockquote>
+      <div class="infobox">
+        <div><span>Адрес</span><b>ул. Кирова, 12</b></div>
+        <div><span>Телефон</span><b><a href="tel:{{ SUPPORT_PHONE_TEL }}">{{ SUPPORT_PHONE }}</a></b></div>
+        <div><span>Почта</span><b><a href="mailto:{{ SUPPORT_EMAIL }}">{{ SUPPORT_EMAIL }}</a></b></div>
+      </div>
+    </aside>
+  </div>
+</section>
+
+<section class="cta-band">
+  <div class="shell cta-band__in">
+    <div>
+      <h2>Готов занять своё место?</h2>
+      <p>Регистрация — минута. Пароль хешируется bcrypt, данные шифруются AES-256-GCM.</p>
+    </div>
+    <div class="cta-band__btns">
+      <a href="{% url 'accounts:register' %}" class="btn btn--red btn--lg">Создать карту гостя</a>
+      <a href="{% url 'club:booking' %}" class="btn btn--line btn--lg">Забронировать</a>
+    </div>
+  </div>
+</section>
+{% endblock %}

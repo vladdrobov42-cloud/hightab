@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% block title %}Бронь {{ booking.code }} — HIGHTAB{% endblock %}
+{% block content %}
+<section class="page-head">
+  <div class="shell">
+    <p class="eyebrow"><span></span> БРОНЬ</p>
+    <h1>Код: {{ booking.code }}</h1>
+    <p class="page-head__lead">Покажите этот код администратору на входе. Приходите за 5 минут до начала.</p>
+  </div>
+</section>
+
+<section class="sec">
+  <div class="shell narrow">
+    <div class="ticket">
+      <div class="ticket__left">
+        <span class="ticket__status ticket__status--{{ booking.status }}">{{ booking.get_status_display }}</span>
+        <h2>{{ booking.seat }} · {{ booking.get_zone_display }}</h2>
+        <dl class="ticket__grid">
+          <div><dt>Дата</dt><dd>{{ booking.date|date:"d.m.Y" }}</dd></div>
+          <div><dt>Время</dt><dd>{{ booking.start|time:"H:i" }} — {{ booking.end|time:"H:i" }}</dd></div>
+          <div><dt>Игроков</dt><dd>{{ booking.players }}</dd></div>
+          <div><dt>Стоимость</dt><dd>{{ booking.price|floatformat:0 }} BYN</dd></div>
+        </dl>
+        {% if booking.note %}<p class="ticket__note">Комментарий: {{ booking.note }}</p>{% endif %}
+      </div>
+      <div class="ticket__right">
+        <div class="qr" aria-hidden="true">{{ booking.code }}</div>
+        <small>Код брони</small>
+      </div>
+    </div>
+
+    <div class="panel__btns" style="margin-top:28px">
+      <a href="{% url 'accounts:account' %}" class="btn btn--line">В личный кабинет</a>
+      {% if booking.status == 'pending' or booking.status == 'confirmed' %}
+        <form method="post" action="{% url 'club:booking_cancel' booking.code %}" onsubmit="return confirm('Отменить бронь {{ booking.code }}?')">
+          {% csrf_token %}
+          <button type="submit" class="btn btn--ghost btn--danger">Отменить бронь</button>
+        </form>
+      {% endif %}
+    </div>
+  </div>
+</section>
+{% endblock %}

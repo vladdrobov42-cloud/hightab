@@ -1,0 +1,56 @@
+{% extends "base.html" %}
+{% block title %}ПК и оборудование — HIGHTAB{% endblock %}
+{% block content %}
+<section class="page-head">
+  <div class="shell">
+    <p class="eyebrow"><span></span> ОБОРУДОВАНИЕ</p>
+    <h1>Наше железо</h1>
+    <p class="page-head__lead">Обновляем парк раз в 18 месяцев, каждое утро — стресс-тест и чистка. Ниже — актуальная конфигурация по зонам.</p>
+  </div>
+</section>
+
+<section class="sec">
+  <div class="shell">
+    <div class="table">
+      <div class="table__row table__row--head">
+        <span>Зона</span><span>CPU</span><span>GPU</span><span>Монитор</span><span>Периферия</span><span></span>
+      </div>
+      <div class="table__row">
+        <span class="t-zone">Standard</span><span>i7-13700F</span><span>RTX 4070</span><span>27" 240Hz</span><span>Logitech G Pro</span>
+        <span><a href="{% url 'club:booking' %}?zone=standard" class="btn btn--mini">Забронировать</a></span>
+      </div>
+      <div class="table__row">
+        <span class="t-zone t-zone--red">Tournament</span><span>i9-14900K</span><span>RTX 4080</span><span>24.5" 360Hz</span><span>Zowie / Wooting</span>
+        <span><a href="{% url 'club:booking' %}?zone=tournament" class="btn btn--mini">Забронировать</a></span>
+      </div>
+      <div class="table__row">
+        <span class="t-zone">VIP Room</span><span>i9-14900K</span><span>RTX 4080</span><span>27" 360Hz</span><span>Razer Viper V3</span>
+        <span><a href="{% url 'club:booking' %}?zone=vip" class="btn btn--mini">Забронировать</a></span>
+      </div>
+      <div class="table__row">
+        <span class="t-zone">Console</span><span>—</span><span>PS5 Slim</span><span>65" 4K 120Hz</span><span>DualSense</span>
+        <span><a href="{% url 'club:booking' %}?zone=console" class="btn btn--mini">Забронировать</a></span>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="sec sec--alt">
+  <div class="shell">
+    <div class="sec__head"><div><p class="eyebrow"><span></span> КАРТА ЗАЛА</p><h2>Все места</h2></div>
+      <p class="sec__lead">Красным — занято сегодня. Нажмите на свободное место, чтобы забронировать его напрямую.</p>
+    </div>
+    {% for zone, seats in grouped.items %}
+      <h3 class="zone-title">{{ zone }}</h3>
+      <div class="seat-grid">
+        {% for s in seats %}
+          <a href="{% url 'club:booking' %}?seat={{ s.id }}" class="seat seat--{{ s.zone }}" title="PC-{{ s.number|stringformat:'02d' }} · {{ s.gpu }}">
+            <b>{{ s.number|stringformat:"02d" }}</b>
+            <small>{{ s.zone|slice:":3"|upper }}</small>
+          </a>
+        {% endfor %}
+      </div>
+    {% endfor %}
+  </div>
+</section>
+{% endblock %}

@@ -1,0 +1,41 @@
+# gitleaks configuration — secret scanning for pre-commit and CI (#36).
+#
+# Allow-lists are deliberately narrow. If you add an entry, leave a comment
+# explaining *why* the pattern is safe, otherwise it silently weakens the scan.
+
+title = "HIGHTAB"
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "hightab-master-key"
+description = "Envelope encryption master key (KEK)"
+regex = '''MASTER_ENCRYPTION_KEY\s*=\s*['"]?[A-Za-z0-9_\-]{40,}'''
+tags = ["key", "crypto"]
+
+[[rules]]
+id = "hightab-field-key"
+description = "Legacy field encryption key"
+regex = '''FIELD_ENCRYPTION_KEY\s*=\s*['"]?[A-Za-z0-9_\-]{40,}'''
+tags = ["key", "crypto"]
+
+[[rules]]
+id = "supabase-db-url"
+description = "Supabase connection string with embedded password"
+regex = '''postgres(?:ql)?://postgres\.[a-z0-9]+:[^@\s]+@'''
+tags = ["database", "credentials"]
+
+[[allowlists]]
+description = "Placeholders and CI-only throwaway values"
+paths = [
+  '''\.env\.example$''',
+  '''README\.md$''',
+  '''\.github/workflows/.*\.ya?ml$''',
+]
+regexes = [
+  '''ci-only-[a-z-]+''',
+  '''change-me''',
+  '''your-.*-here''',
+  '''<.*>''',
+]

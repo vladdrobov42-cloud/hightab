@@ -1,0 +1,93 @@
+{% extends "admin/hightab/base.html" %}
+
+{% block sub %}{{ guest.masked_email }} · на сайте с {{ guest.created_at|date:"d.m.Y" }}{% endblock %}
+
+{% block content %}
+
+<div class="cards">
+  <div class="card hi">
+    <div class="k">Потратил всего</div>
+    <div class="v">{{ total }}<small> BYN</small></div>
+  </div>
+  <div class="card">
+    <div class="k">Визитов</div>
+    <div class="v">{{ visits }}</div>
+  </div>
+  <div class="card">
+    <div class="k">Средний чек</div>
+    <div class="v">{{ avg|floatformat:0 }}<small> BYN</small></div>
+  </div>
+  <div class="card">
+    <div class="k">Последний визит</div>
+    <div class="v" style="font-size:18px">
+      {% if last %}{{ last.date|date:"d.m.Y" }}{% else %}—{% endif %}
+    </div>
+  </div>
+</div>
+
+<div class="panel">
+  <h2>Профиль</h2>
+  <table>
+    <tr><td style="width:220px;color:var(--muted)">Ник</td><td>{{ guest.nickname|default:"—" }}</td></tr>
+    <tr><td style="color:var(--muted)">Email</td><td>{{ guest.masked_email }}</td></tr>
+    <tr><td style="color:var(--muted)">Любимая игра</td><td>{{ guest.favourite_game|default:"—" }}</td></tr>
+    <tr><td style="color:var(--muted)">Возраст</td><td>{{ guest.age|default:"—" }}</td></tr>
+    <tr><td style="color:var(--muted)">Баланс</td><td>{{ guest.balance }} BYN</td></tr>
+    <tr><td style="color:var(--muted)">Бонусные минуты</td><td>{{ guest.bonus_minutes }}</td></tr>
+    <tr><td style="color:var(--muted)">Роль</td><td>{{ guest.role_label }}</td></tr>
+    <tr><td style="color:var(--muted)">Второй фактор</td>
+        <td>{% if guest.mfa_enabled %}<span class="pill confirmed">включён</span>
+            {% else %}<span class="pill completed">выключен</span>{% endif %}</td></tr>
+    <tr><td style="color:var(--muted)">Последний вход</td>
+        <td>{% if guest.last_login %}{{ guest.last_login|date:"d.m.Y H:i" }}
+            · {{ guest.last_login_ip|default:"—" }}{% else %}никогда{% endif %}</td></tr>
+  </table>
+  {% if can_edit %}
+  <div style="margin-top:14px">
+    <a class="btn" href="/control-tower-7f3a/accounts/user/{{ guest.pk }}/change/">
+      Открыть в редакторе →
+    </a>
+  </div>
+  {% endif %}
+</div>
+
+<div class="panel">
+  <h2>История броней</h2>
+  <table>
+    <tr><th>Код</th><th>Дата</th><th>Время</th><th>Место</th>
+        <th>Статус</th><th class="num">Сумма</th><th></th></tr>
+    {% for b in bookings %}
+    <tr>
+      <td>{{ b.code }}</td>
+      <td style="color:var(--muted);font-size:12.5px">{{ b.date|date:"d.m.Y" }}</td>
+      <td style="color:var(--muted);font-size:12.5px">{{ b.start|time:"H:i" }}–{{ b.end|time:"H:i" }}</td>
+      <td>PC-{{ b.seat.number|stringformat:"02d" }}</td>
+      <td><span class="pill {{ b.status }}">{{ b.get_status_display }}</span></td>
+      <td class="num">{{ b.price }}</td>
+      <td style="text-align:right">
+        {% if can_edit %}
+          {% if b.status == "pending" %}
+          <form method="post" action="{% url 'ht_admin:booking_action' b.pk %}" style="display:inline">
+            {% csrf_token %}
+            <input type="hidden" name="next" value="{{ request.path }}">
+            <input type="hidden" name="action" value="confirm">
+            <button class="btn" style="padding:4px 9px;font-size:12px">Подтвердить</button>
+          </form>
+          {% elif b.status == "confirmed" %}
+          <form method="post" action="{% url 'ht_admin:booking_action' b.pk %}" style="display:inline">
+            {% csrf_token %}
+            <input type="hidden" name="next" value="{{ request.path }}">
+            <input type="hidden" name="action" value="complete">
+            <button class="btn" style="padding:4px 9px;font-size:12px">Закрыть</button>
+          </form>
+          {% endif %}
+        {% endif %}
+      </td>
+    </tr>
+    {% empty %}
+    <tr><td colspan="7" style="color:var(--muted)">Броней нет</td></tr>
+    {% endfor %}
+  </table>
+</div>
+
+{% endblock %}

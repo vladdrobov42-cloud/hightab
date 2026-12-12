@@ -1,0 +1,124 @@
+{% load static %}<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>{{ title }} · HIGHTAB</title>
+<style nonce="{{ request.csp_nonce }}">
+  :root{
+    --bg:#0a0b0f; --panel:#111318; --panel2:#161922; --line:#232733;
+    --text:#e8eaf0; --muted:#8b93a7; --accent:#ff2d55; --accent2:#00e5a0;
+    --warn:#ffb020; --bad:#ff4d4f;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);
+    font:15px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
+  a{color:inherit;text-decoration:none}
+  .shell{display:flex;min-height:100vh}
+
+  /* ---- sidebar ---- */
+  .side{width:224px;flex:0 0 224px;background:var(--panel);border-right:1px solid var(--line);
+    padding:18px 12px;position:sticky;top:0;height:100vh;overflow-y:auto}
+  .brand{display:flex;align-items:center;gap:9px;padding:0 8px 16px;font-weight:700;letter-spacing:.5px}
+  .brand b{color:var(--accent)}
+  .nav a{display:flex;align-items:center;gap:9px;padding:9px 10px;border-radius:8px;
+    color:var(--muted);font-size:14px;margin-bottom:2px}
+  .nav a:hover{background:var(--panel2);color:var(--text)}
+  .nav a.on{background:rgba(255,45,85,.12);color:#fff;box-shadow:inset 2px 0 0 var(--accent)}
+  .nav a.dim{opacity:.4;pointer-events:none}
+  .nav .badge{margin-left:auto;background:var(--accent);color:#fff;border-radius:999px;
+    font-size:10.5px;font-weight:700;padding:1px 6px;min-width:18px;text-align:center}
+  .q{display:flex;align-items:center;gap:7px;margin:0 4px 12px;padding:8px 10px;
+    border:1px solid var(--line);border-radius:9px;background:var(--panel2);cursor:pointer}
+  .q span{color:var(--muted);font-size:13px}
+  .q kbd{margin-left:auto;font:11px/1 ui-monospace,monospace;color:var(--muted);
+    border:1px solid var(--line);border-radius:4px;padding:2px 4px}
+  .side .me{margin-top:18px;padding:10px;border-top:1px solid var(--line);font-size:12px;color:var(--muted)}
+  .side .me b{display:block;color:var(--text);font-size:13px}
+
+  /* ---- content ---- */
+  .main{flex:1;min-width:0;padding:26px 30px 60px}
+  h1{font-size:22px;margin:0 0 4px}
+  .sub{color:var(--muted);font-size:13px;margin-bottom:22px}
+
+  .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(168px,1fr));gap:12px;margin-bottom:22px}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:15px 16px}
+  .card .k{color:var(--muted);font-size:12px;text-transform:uppercase;letter-spacing:.6px}
+  .card .v{font-size:26px;font-weight:700;margin-top:5px;font-variant-numeric:tabular-nums}
+  .card .v small{font-size:13px;color:var(--muted);font-weight:500}
+  .card.hi .v{color:var(--accent2)}
+
+  .panel{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:18px;margin-bottom:18px}
+  .panel h2{font-size:14px;margin:0 0 14px;color:var(--muted);text-transform:uppercase;letter-spacing:.7px;font-weight:600}
+
+  table{width:100%;border-collapse:collapse;font-size:13.5px}
+  th{text-align:left;color:var(--muted);font-weight:600;font-size:12px;text-transform:uppercase;
+    letter-spacing:.5px;padding:0 8px 9px;border-bottom:1px solid var(--line)}
+  td{padding:9px 8px;border-bottom:1px solid rgba(255,255,255,.045)}
+  tr:last-child td{border-bottom:0}
+  .num{text-align:right;font-variant-numeric:tabular-nums}
+
+  .pill{display:inline-block;padding:2px 8px;border-radius:999px;font-size:11.5px;font-weight:600}
+  .pill.pending{background:rgba(255,176,32,.15);color:var(--warn)}
+  .pill.confirmed{background:rgba(0,229,160,.14);color:var(--accent2)}
+  .pill.cancelled{background:rgba(255,77,79,.14);color:var(--bad)}
+  .pill.completed{background:rgba(140,150,175,.16);color:#aab2c5}
+
+  .btn{display:inline-flex;align-items:center;gap:7px;padding:8px 14px;border-radius:9px;
+    border:1px solid var(--line);background:var(--panel2);font-size:13px;font-weight:600;cursor:pointer}
+  .btn:hover{border-color:#3a4055}
+  .btn.p{background:var(--accent);border-color:var(--accent);color:#fff}
+  .bar{height:7px;border-radius:999px;background:var(--panel2);overflow:hidden}
+  .bar i{display:block;height:100%;background:var(--accent2)}
+
+  @media(max-width:860px){
+    .shell{flex-direction:column}
+    .side{width:auto;flex:none;height:auto;position:static;
+      border-right:0;border-bottom:1px solid var(--line)}
+    .nav{display:flex;gap:4px;overflow-x:auto;padding-bottom:4px}
+    .nav a{white-space:nowrap;margin:0}
+    .main{padding:18px 14px 50px}
+  }
+</style>
+</head>
+<body>
+<div class="shell">
+  <aside class="side">
+    <div class="brand">HIGHTAB <b>·</b> <span style="color:var(--muted);font-weight:500">панель</span></div>
+    <a class="q" href="{% url 'ht_admin:search' %}">
+      <span>Поиск</span><kbd>⌘K</kbd>
+    </a>
+    <nav class="nav">
+      {% for item in ht_nav %}
+        <a href="{{ item.url }}"
+           class="{% if item.active %}on{% endif %}{% if not item.allowed %} dim{% endif %}"
+           {% if not item.allowed %}title="Недоступно для роли «{{ ht_role }}»"{% endif %}>{{ item.label }}
+           {% if item.badge %}<span class="badge">{{ item.badge }}</span>{% endif %}</a>
+      {% endfor %}
+      <a href="{% url 'admin:index' %}">Все разделы →</a>
+      <a href="{% url 'accounts:admin_logout' %}" style="color:var(--bad)">Выйти</a>
+    </nav>
+    <div class="me">
+      <b>{{ ht_user.nickname }}</b>
+      {{ ht_role }}
+    </div>
+  </aside>
+
+  <main class="main">
+    <h1>{{ title }}</h1>
+    <div class="sub">{% block sub %}{% endblock %}</div>
+    {% block content %}{% endblock %}
+  </main>
+</div>
+<script nonce="{{ request.csp_nonce }}">
+// ⌘K / Ctrl+K — перейти в поиск. Одна клавиша, как в консолях крупных
+// сервисов: владелец не должен искать мышью поле ввода.
+document.addEventListener('keydown', function (e) {
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+    e.preventDefault();
+    window.location.href = "{% url 'ht_admin:search' %}";
+  }
+});
+</script>
+</body>
+</html>

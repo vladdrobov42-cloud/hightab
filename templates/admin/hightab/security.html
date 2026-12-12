@@ -1,0 +1,149 @@
+{% extends "admin/hightab/base.html" %}
+
+{% block sub %}Оценка защищённости: {{ score }} из 100{% endblock %}
+
+{% block content %}
+
+<div class="cards">
+  <div class="card {% if score >= 80 %}hi{% endif %}">
+    <div class="k">Индекс защиты</div>
+    <div class="v">{{ score }}<small>/100</small></div>
+  </div>
+  <div class="card">
+    <div class="k">Активных сессий</div>
+    <div class="v">{{ active_sessions }}</div>
+  </div>
+  <div class="card">
+    <div class="k">Инцидентов за 24 ч</div>
+    <div class="v" {% if failed_24h %}style="color:var(--warn)"{% endif %}>{{ failed_24h }}</div>
+  </div>
+  <div class="card">
+    <div class="k">Заблокировано аккаунтов</div>
+    <div class="v">{{ locked }}</div>
+  </div>
+</div>
+
+<div class="panel">
+  <h2>Чек-лист</h2>
+  <table>
+    {% for c in checks %}
+    <tr>
+      <td style="width:26px;font-size:15px">
+        {% if c.ok %}<span style="color:var(--accent2)">✓</span>
+        {% elif c.critical %}<span style="color:var(--bad)">✕</span>
+        {% else %}<span style="color:var(--warn)">•</span>{% endif %}
+      </td>
+      <td style="width:280px;{% if not c.ok and c.critical %}color:var(--bad);font-weight:600{% endif %}">
+        {{ c.name }}
+      </td>
+      <td style="color:var(--muted);font-size:12.5px">{{ c.hint }}</td>
+    </tr>
+    {% endfor %}
+  </table>
+</div>
+
+<div class="panel">
+  <h2>Целостность журнала</h2>
+  <table>
+    <tr>
+      <td style="width:280px">
+        {% if chain.ok %}
+          <span style="color:var(--accent2);font-weight:600">✓ Цепочка целая</span>
+        {% else %}
+          <span style="color:var(--bad);font-weight:600">✕ Цепочка нарушена</span>
+        {% endif %}
+      </td>
+      <td style="color:var(--muted);font-size:12.5px">
+        Проверено записей: {{ chain.checked }}.
+        {% if chain.ok %}
+          Каждая запись подписана HMAC-SHA256 от своего содержимого и хеша
+          предыдущей — удалить или отредактировать строку незаметно нельзя.
+        {% else %}
+          Первое расхождение на записи №{{ chain.broken_at }}: {{ chain.reason }}.
+          Всё, что новее этой записи, считать недостоверным.
+        {% endif %}
+        {% if chain.unsigned %}
+          <br>Без подписи: {{ chain.unsigned }} — записи, созданные до включения
+          цепочки.
+        {% endif %}
+      </td>
+    </tr>
+  </table>
+</div>
+
+<div class="panel">
+  <h2>Активные сессии</h2>
+  <table>
+    <tr>
+      <th>Пользователь</th><th>Устройство</th><th>IP</th>
+      <th>Вход</th><th>Активность</th><th>MFA</th>
+    </tr>
+    {% for s in sessions %}
+    <tr>
+      <td>{{ s.user.nickname }}</td>
+      <td style="color:var(--muted);font-size:12.5px">{{ s.device_label|default:"—"|truncatechars:44 }}</td>
+      <td style="color:var(--muted);font-size:12.5px">{{ s.ip|default:"—" }}</td>
+      <td style="color:var(--muted);font-size:12.5px">{{ s.created_at|date:"d.m H:i" }}</td>
+      <td style="color:var(--muted);font-size:12.5px">{{ s.last_seen_at|date:"d.m H:i" }}</td>
+      <td>{% if s.mfa_verified %}<span class="pill confirmed">да</span>
+          {% else %}<span class="pill pending">нет</span>{% endif %}</td>
+    </tr>
+    {% empty %}
+    <tr><td colspan="6" style="color:var(--muted)">Нет активных сессий</td></tr>
+    {% endfor %}
+  </table>
+</div>
+
+<div class="panel">
+  <h2>Последние события</h2>
+  <table>
+    <tr><th>Когда</th><th>Событие</th><th>Кто</th><th>IP</th></tr>
+    {% for e in events %}
+    <tr>
+      <td style="color:var(--muted);font-size:12.5px;white-space:nowrap">{{ e.created_at|date:"d.m H:i:s" }}</td>
+      <td>{{ e.event }}</td>
+      <td style="color:var(--muted);font-size:12.5px">{{ e.actor|default:"—" }}</td>
+      <td style="color:var(--muted);font-size:12.5px">{{ e.ip|default:"—" }}</td>
+    </tr>
+    {% empty %}
+    <tr><td colspan="4" style="color:var(--muted)">Журнал пуст</td></tr>
+    {% endfor %}
+  </table>
+</div>
+
+<div class="panel">
+  <h2>Администраторы</h2>
+  <table>
+    <tr><th>Ник</th><th>Роль</th><th>MFA</th><th>Последний вход</th><th>IP</th></tr>
+    {% for u in staff %}
+    <tr>
+      <td>{{ u.nickname }}</td>
+      <td style="color:var(--muted);font-size:12.5px">{{ u.role_label }}</td>
+      <td>{% if u.mfa_enabled %}<span class="pill confirmed">вкл</span>
+          {% else %}<span class="pill cancelled">выкл</span>{% endif %}</td>
+      <td style="color:var(--muted);font-size:12.5px">
+        {% if u.last_login %}{{ u.last_login|date:"d.m.Y H:i" }}{% else %}никогда{% endif %}
+      </td>
+      <td style="color:var(--muted);font-size:12.5px">{{ u.last_login_ip|default:"—" }}</td>
+    </tr>
+    {% endfor %}
+  </table>
+</div>
+
+<div class="panel" style="border-color:rgba(255,176,32,.3)">
+  <h2 style="color:var(--warn)">Что нельзя сделать из кода</h2>
+  <table>
+    <tr><td style="width:280px">mTLS между сервисами</td>
+        <td style="color:var(--muted);font-size:12.5px">Требует нескольких сервисов и внутреннего CA</td></tr>
+    <tr><td>DNSSEC и CAA-записи</td>
+        <td style="color:var(--muted);font-size:12.5px">Настраивается у регистратора домена</td></tr>
+    <tr><td>Защита от DDoS L3/L4</td>
+        <td style="color:var(--muted);font-size:12.5px">Cloudflare или провайдер, не приложение</td></tr>
+    <tr><td>Отправка логов в SIEM</td>
+        <td style="color:var(--muted);font-size:12.5px">Журнал неизменяем, но не выгружается наружу</td></tr>
+    <tr><td>Внешний пентест</td>
+        <td style="color:var(--muted);font-size:12.5px">Сторонняя компания, раз в год</td></tr>
+  </table>
+</div>
+
+{% endblock %}

@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% block title %}404 — HIGHTAB{% endblock %}
+{% block content %}
+<section class="err">
+  <div class="shell err__in">
+    <span class="err__code">404</span>
+    <h1>Страница не найдена</h1>
+    <p>Похоже, этот путь ведёт в никуда. Вернитесь на главную или забронируйте место.</p>
+    <div class="panel__btns">
+      <a href="{% url 'club:home' %}" class="btn btn--red">На главную</a>
+      <a href="{% url 'club:booking' %}" class="btn btn--line">Бронирование</a>
+    </div>
+  </div>
+</section>
+{% endblock %}

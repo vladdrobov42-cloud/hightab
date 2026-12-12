@@ -1,0 +1,67 @@
+{% extends "admin/hightab/base.html" %}
+
+{% block sub %}{{ monday|date:"d.m" }} — {{ sunday|date:"d.m.Y" }} · загрузка {{ load_pct }}%{% endblock %}
+
+{% block content %}
+
+<div class="panel" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:12px 16px">
+  <a class="btn" href="?start={{ prev_week }}">← Предыдущая</a>
+  <a class="btn" href="?start={{ this_week }}">Текущая</a>
+  <a class="btn" href="?start={{ next_week }}">Следующая →</a>
+  <span style="margin-left:auto;display:flex;gap:14px;color:var(--muted);font-size:12.5px;align-items:center">
+    <span><i style="display:inline-block;width:10px;height:10px;border-radius:2px;background:#00e5a0;margin-right:5px"></i>подтверждено</span>
+    <span><i style="display:inline-block;width:10px;height:10px;border-radius:2px;background:#ffb020;margin-right:5px"></i>ожидает</span>
+    <span><i style="display:inline-block;width:10px;height:10px;border-radius:2px;background:#1b1f2a;margin-right:5px"></i>свободно</span>
+  </span>
+</div>
+
+<div class="panel" style="overflow-x:auto;padding:14px">
+<table style="min-width:900px;border-collapse:separate;border-spacing:2px">
+  <thead>
+    <tr>
+      <th style="width:58px;position:sticky;left:0;background:var(--panel);z-index:2">Место</th>
+      {% for d in days %}
+        <th style="text-align:center;padding-bottom:8px;{% if d.is_today %}color:var(--accent){% endif %}">
+          <div style="font-size:11px;color:{% if d.is_today %}var(--accent){% else %}var(--muted){% endif %}">{{ d.wd }}</div>
+          <div style="font-size:13px;font-weight:700">{{ d.date|date:"d.m" }}</div>
+        </th>
+      {% endfor %}
+    </tr>
+  </thead>
+  <tbody>
+  {% for row in rows %}
+    <tr>
+      <td style="position:sticky;left:0;background:var(--panel);font-size:12px;
+                 color:var(--muted);white-space:nowrap;z-index:2">PC-{{ row.seat.number|stringformat:"02d" }}</td>
+      {% for day in row.days %}
+        <td style="padding:0">
+          <div style="display:flex;gap:2px">
+          {% for c in day.cells %}
+            {% if c.booking %}
+              <a href="{% url 'admin:club_booking_change' c.booking.pk %}"
+                 title="{{ c.booking.code }} · {{ c.booking.start|time:'H:i' }}–{{ c.booking.end|time:'H:i' }} · {{ c.booking.guest.nickname }}"
+                 style="flex:1;height:22px;border-radius:3px;display:block;
+                        background:{% if c.state == 'confirmed' %}#00e5a0{% else %}#ffb020{% endif %};
+                        opacity:.85"></a>
+            {% else %}
+              <div style="flex:1;height:22px;border-radius:3px;background:#1b1f2a"></div>
+            {% endif %}
+          {% endfor %}
+          </div>
+        </td>
+      {% endfor %}
+    </tr>
+  {% empty %}
+    <tr><td colspan="8" style="color:var(--muted);padding:20px">Нет активных мест</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+
+<div class="panel" style="padding:12px 16px;color:var(--muted);font-size:12.5px">
+  Часы работы: {{ hours|first }}:00 — {{ hours|last }}:00.
+  Занято {{ used_slots }} из {{ rows|length }} мест × {{ hours|length }} ч × 7 дн.
+  Наведи курсор на цветную ячейку, чтобы увидеть код брони и гостя.
+</div>
+
+{% endblock %}

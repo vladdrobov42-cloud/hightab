@@ -1,0 +1,3 @@
+# ZAP baseline rule overrides
+# rule_id	scope	state	comment
+# 10038		IGNORE		(CSP header presence is asserted by our own tests)

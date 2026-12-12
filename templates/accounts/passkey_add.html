@@ -1,0 +1,143 @@
+{% extends "base.html" %}
+{% block title %}Добавить Passkey — HIGHTAB{% endblock %}
+{% block content %}
+<section class="page-head">
+  <div class="shell page-head__row">
+    <div>
+      <p class="eyebrow"><span></span> WEBAUTHN / FIDO2</p>
+      <h1>Добавьте Passkey</h1>
+      <p class="page-head__lead">Вход без пароля: отпечаток, Face ID или PIN-ключ.</p>
+    </div>
+    <a href="{% url 'accounts:mfa' %}" class="btn btn--ghost">← Назад</a>
+  </div>
+</section>
+
+<section class="sec">
+  <div class="shell">
+    <div class="cab-layout">
+      <div>
+        <div class="form-card">
+          <h2 class="form-card__title">Создание ключа</h2>
+          <label class="f">
+            <span>Название устройства</span>
+            <input type="text" id="pk-name" name="device_name" maxlength="60"
+                   placeholder="iPhone 15 / Windows Hello" autocomplete="off" />
+          </label>
+          <button class="btn btn--red btn--block" id="pk-create" type="button">
+            Создать Passkey
+          </button>
+          <p class="f__hint" id="pk-status">
+            Нажмите кнопку — браузер попросит подтвердить отпечаток или PIN.
+          </p>
+        </div>
+      </div>
+
+      <aside class="form-card">
+        <h2 class="form-card__title">Как это работает</h2>
+        <p class="f__hint">
+          Passkey хранится в защищённом хранилище устройства (Keychain, TPM, Secure Enclave).
+          Приватный ключ <b>никогда не покидает</b> устройство — сервер видит только публичную часть.
+        </p>
+        <p class="f__hint">
+          Даже если пароль утечёт, войти без вашего телефона или ключа не получится.
+        </p>
+      </aside>
+    </div>
+  </div>
+</section>
+{% endblock %}
+
+{% block scripts %}
+<script nonce="{{ request.csp_nonce }}">
+(function () {
+  'use strict';
+  var btn = document.getElementById('pk-create');
+  var status = document.getElementById('pk-status');
+  var nameInput = document.getElementById('pk-name');
+  if (!btn) return;
+
+  function b64ToBuf(s) {
+    s = s.replace(/-/g, '+').replace(/_/g, '/');
+    while (s.length % 4) s += '=';
+    var raw = atob(s);
+    var out = new Uint8Array(raw.length);
+    for (var i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i);
+    return out.buffer;
+  }
+  function bufToB64(buf) {
+    var bytes = new Uint8Array(buf);
+    var bin = '';
+    for (var i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+    return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  }
+  function csrf() {
+    var m = document.querySelector('meta[name="csrf-token"]');
+    return m ? m.getAttribute('content') : '';
+  }
+
+  btn.addEventListener('click', function () {
+    if (!window.PublicKeyCredential) {
+      status.textContent = 'Этот браузер не поддерживает Passkey (нужен HTTPS и современный браузер).';
+      return;
+    }
+    status.textContent = 'Запрашиваем ключ…';
+    btn.disabled = true;
+
+    var challengeB64 = '';
+
+    fetch('{% url "accounts:passkey_register_options" %}', {
+      method: 'POST',
+      headers: { 'X-CSRFToken': csrf(), 'Content-Type': 'application/json' },
+      body: '{}'
+    })
+    .then(function (r) { return r.json(); })
+    .then(function (opts) {
+      if (opts.error) throw new Error(opts.error);
+      challengeB64 = opts.challenge;
+      return navigator.credentials.create({
+        publicKey: {
+          challenge: b64ToBuf(opts.challenge),
+          rp: opts.rp,
+          user: { id: b64ToBuf(opts.user.id), name: opts.user.name, displayName: opts.user.displayName },
+          pubKeyCredParams: opts.pubKeyCredParams,
+          timeout: opts.timeout,
+          attestation: opts.attestation,
+          authenticatorSelection: opts.authenticatorSelection,
+          excludeCredentials: (opts.excludeCredentials || []).map(function (c) {
+            return { type: c.type, id: b64ToBuf(c.id) };
+          })
+        }
+      });
+    })
+    .then(function (cred) {
+      return fetch('{% url "accounts:passkey_register_verify" %}', {
+        method: 'POST',
+        headers: { 'X-CSRFToken': csrf(), 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          challenge: challengeB64,
+          device_name: nameInput ? nameInput.value : '',
+          credential: {
+            id: cred.id,
+            rawId: bufToB64(cred.rawId),
+            type: cred.type,
+            response: {
+              clientDataJSON: bufToB64(cred.response.clientDataJSON),
+              attestationObject: bufToB64(cred.response.attestationObject)
+            }
+          }
+        })
+      });
+    })
+    .then(function (r) { return r.json(); })
+    .then(function (data) {
+      if (data.error) throw new Error(data.error);
+      window.location.href = '{% url "accounts:mfa" %}';
+    })
+    .catch(function (err) {
+      status.textContent = 'Не удалось создать Passkey: ' + (err.message || err);
+      btn.disabled = false;
+    });
+  });
+})();
+</script>
+{% endblock %}

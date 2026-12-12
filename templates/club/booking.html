@@ -1,0 +1,108 @@
+{% extends "base.html" %}
+{% load static %}
+{% block title %}Бронирование — HIGHTAB{% endblock %}
+{% block content %}
+<section class="page-head">
+  <div class="shell">
+    <p class="eyebrow"><span></span> БРОНИРОВАНИЕ</p>
+    <h1>Забронировать место</h1>
+    <p class="page-head__lead">Выберите место, дату и время. Бронь действует 15 минут после начала — потом место освобождается.</p>
+  </div>
+</section>
+
+<section class="sec">
+  <div class="shell">
+    {% if requires_login %}
+      <div class="panel panel--center">
+        <span class="panel__ico">🔐</span>
+        <h2>Нужна карта гостя</h2>
+        <p>Бронирование доступно только зарегистрированным гостям — так мы знаем, кто занимает место, и не держим брони «на всякий случай».</p>
+        <div class="panel__btns">
+          <a href="{% url 'accounts:register' %}?next={% url 'club:booking' %}" class="btn btn--red btn--lg">Создать карту</a>
+          <a href="{% url 'accounts:login' %}?next={% url 'club:booking' %}" class="btn btn--line btn--lg">У меня есть аккаунт</a>
+        </div>
+        <p class="panel__hint">Свободно мест сейчас: <b>{{ free_seats }}</b> из {{ total_seats }}</p>
+      </div>
+    {% else %}
+      <div class="book-layout">
+        <form method="post" class="form-card" id="bookForm" novalidate>
+          {% csrf_token %}
+          {% if form.non_field_errors %}<div class="flash flash--error">{{ form.non_field_errors.0 }}</div>{% endif %}
+          <h2 class="form-card__title">Параметры брони</h2>
+          <p class="form-card__sub">Активных броней: {{ active }} из {{ max_active }}</p>
+
+          <label class="f">
+            <span>Место</span>
+            {{ form.seat }}
+            {% if form.seat.errors %}<em class="f__err">{{ form.seat.errors.0 }}</em>{% endif %}
+          </label>
+
+          <div class="f-row">
+            <label class="f">
+              <span>Дата</span>
+              {{ form.date }}
+              {% if form.date.errors %}<em class="f__err">{{ form.date.errors.0 }}</em>{% endif %}
+            </label>
+            <label class="f">
+              <span>Начало</span>
+              {{ form.start }}
+              {% if form.start.errors %}<em class="f__err">{{ form.start.errors.0 }}</em>{% endif %}
+            </label>
+          </div>
+
+          <div class="f-row">
+            <label class="f">
+              <span>Длительность</span>
+              {{ form.duration }}
+              {% if form.duration.errors %}<em class="f__err">{{ form.duration.errors.0 }}</em>{% endif %}
+            </label>
+            <label class="f">
+              <span>Игроков</span>
+              {{ form.players }}
+              {% if form.players.errors %}<em class="f__err">{{ form.players.errors.0 }}</em>{% endif %}
+            </label>
+          </div>
+
+          <label class="f">
+            <span>Комментарий (необязательно)</span>
+            {{ form.note }}
+          </label>
+
+          <div class="price-preview" id="pricePreview">
+            <span>К оплате на месте</span><b>—</b>
+          </div>
+
+          <button type="submit" class="btn btn--red btn--block btn--lg">Подтвердить бронь</button>
+          <p class="f__hint">Отменить бронь можно в личном кабинете в любой момент.</p>
+        </form>
+
+        <aside class="book-side">
+          <div class="book-side__card">
+            <h3>Слоты на дату</h3>
+            <p class="muted" id="slotDate">—</p>
+            <div class="slots" id="slotList"><span class="muted">Выберите дату</span></div>
+          </div>
+          <div class="book-side__card">
+            <h3>Как это работает</h3>
+            <ol class="steps">
+              <li>Выбираете место и время</li>
+              <li>Получаете код брони (BS-XXXXXX)</li>
+              <li>Приходите за 5 минут до начала</li>
+              <li>Называете код администратору</li>
+            </ol>
+          </div>
+          <div class="book-side__card book-side__card--contact">
+            <h3>Нужна помощь?</h3>
+            <p><a href="tel:{{ SUPPORT_PHONE_TEL }}">{{ SUPPORT_PHONE }}</a></p>
+            <p><a href="mailto:{{ SUPPORT_EMAIL }}">{{ SUPPORT_EMAIL }}</a></p>
+          </div>
+        </aside>
+      </div>
+    {% endif %}
+  </div>
+</section>
+{% endblock %}
+
+{% block scripts %}
+{% if not requires_login %}<script src="{% static 'js/booking.js' %}" defer></script>{% endif %}
+{% endblock %}

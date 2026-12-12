@@ -1,0 +1,59 @@
+{% extends "admin/hightab/base.html" %}
+
+{% block sub %}Всего гостей: {{ total }}. Сортировка — по последнему визиту.{% endblock %}
+
+{% block content %}
+
+<div class="panel">
+  <form method="get" style="display:flex;gap:9px">
+    <input type="search" name="q" value="{{ query }}" placeholder="email целиком или часть ника"
+           style="flex:1;padding:10px 13px;border-radius:9px;border:1px solid var(--line);
+                  background:var(--panel2);color:var(--text);font-size:13.5px;outline:none">
+    <button class="btn" type="submit">Фильтр</button>
+    {% if query %}<a class="btn" href="{% url 'ht_admin:guests' %}">Сбросить</a>{% endif %}
+  </form>
+</div>
+
+<div class="panel">
+  <h2>Гости</h2>
+  <table>
+    <tr>
+      <th>Гость</th><th>Email</th><th class="num">Визитов</th>
+      <th class="num">Потратил</th><th>Последний визит</th><th>Статус</th>
+    </tr>
+    {% for u in page %}
+    <tr>
+      <td><a href="{% url 'ht_admin:guest' u.pk %}">{{ u.nickname|default:"—" }}</a></td>
+      <td style="color:var(--muted);font-size:12.5px">{{ u.masked_email }}</td>
+      <td class="num">{{ u.visits|default:0 }}</td>
+      <td class="num">{{ u.spent|default:0 }} BYN</td>
+      <td style="color:var(--muted);font-size:12.5px">
+        {% if u.last_visit %}{{ u.last_visit|date:"d.m.Y" }}{% else %}не был{% endif %}
+      </td>
+      <td>
+        {% if not u.is_active %}<span class="pill cancelled">заблокирован</span>
+        {% elif u.mfa_enabled %}<span class="pill confirmed">MFA</span>
+        {% else %}<span class="pill completed">активен</span>{% endif %}
+      </td>
+    </tr>
+    {% empty %}
+    <tr><td colspan="6" style="color:var(--muted)">Гостей нет</td></tr>
+    {% endfor %}
+  </table>
+
+  {% if page.has_other_pages %}
+  <div style="display:flex;gap:8px;margin-top:14px">
+    {% if page.has_previous %}
+      <a class="btn" href="?page={{ page.previous_page_number }}{% if query %}&q={{ query }}{% endif %}">← Назад</a>
+    {% endif %}
+    <span style="color:var(--muted);font-size:12.5px;align-self:center">
+      стр. {{ page.number }} из {{ page.paginator.num_pages }}
+    </span>
+    {% if page.has_next %}
+      <a class="btn" href="?page={{ page.next_page_number }}{% if query %}&q={{ query }}{% endif %}">Вперёд →</a>
+    {% endif %}
+  </div>
+  {% endif %}
+</div>
+
+{% endblock %}

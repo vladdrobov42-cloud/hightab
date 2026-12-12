@@ -1,0 +1,71 @@
+{% extends "base.html" %}
+{% block title %}Личный кабинет — HIGHTAB{% endblock %}
+{% block content %}
+<section class="page-head">
+  <div class="shell page-head__row">
+    <div>
+      <p class="eyebrow"><span></span> КАБИНЕТ</p>
+      <h1>{{ user.nickname }}</h1>
+      <p class="page-head__lead">{{ user.masked_email }} · {{ user.masked_phone }} · {{ user.favourite_game|default:"—" }}</p>
+    </div>
+    <form method="post" action="{% url 'accounts:logout' %}">{% csrf_token %}<button class="btn btn--ghost">Выйти</button></form>
+  </div>
+</section>
+
+<section class="sec">
+  <div class="shell">
+    <div class="cab-stats">
+      <div><span>Баланс</span><b>{{ user.balance|floatformat:0 }} BYN</b></div>
+      <div><span>Бонусные минуты</span><b>{{ user.bonus_minutes }}</b></div>
+      <div><span>Активные брони</span><b>{{ active_count }}</b></div>
+      <div><span>С нами с</span><b>{{ user.created_at|date:"m.Y" }}</b></div>
+    </div>
+
+    <div class="cab-layout">
+      <div>
+        <div class="sec__head" style="margin-bottom:20px"><div><h2>Мои брони</h2></div>
+          <a href="{% url 'club:booking' %}" class="btn btn--red btn--mini">+ Новая бронь</a>
+        </div>
+        <div class="bookings">
+          {% for b in bookings %}
+            <div class="brow">
+              <div class="brow__code">{{ b.code }}</div>
+              <div class="brow__main">
+                <b>{{ b.seat }} · {{ b.get_zone_display }}</b>
+                <span>{{ b.date|date:"d.m.Y" }} · {{ b.start|time:"H:i" }}–{{ b.end|time:"H:i" }} · {{ b.price|floatformat:0 }} BYN</span>
+              </div>
+              <span class="badge badge--{{ b.status }}">{{ b.get_status_display }}</span>
+              <div class="brow__act">
+                <a href="{% url 'club:booking_detail' b.code %}" class="btn btn--mini btn--line">Открыть</a>
+                {% if b.status == 'pending' or b.status == 'confirmed' %}
+                  <form method="post" action="{% url 'club:booking_cancel' b.code %}" onsubmit="return confirm('Отменить бронь?')">
+                    {% csrf_token %}<button class="btn btn--mini btn--ghost btn--danger">Отмена</button>
+                  </form>
+                {% endif %}
+              </div>
+            </div>
+          {% empty %}
+            <div class="empty">
+              <p>У вас пока нет броней.</p>
+              <a href="{% url 'club:booking' %}" class="btn btn--red">Забронировать место</a>
+            </div>
+          {% endfor %}
+        </div>
+      </div>
+
+      <aside class="form-card">
+        <h2 class="form-card__title">Профиль</h2>
+        <form method="post">
+          {% csrf_token %}
+          <label class="f"><span>Ник</span>{{ form.nickname }}</label>
+          <label class="f"><span>Телефон</span>{{ form.phone }}</label>
+          <label class="f"><span>Возраст</span>{{ form.age }}</label>
+          <label class="f"><span>Любимая игра</span>{{ form.favourite_game }}</label>
+          <button class="btn btn--red btn--block">Сохранить</button>
+        </form>
+        <p class="f__hint">Email изменить нельзя — это идентификатор аккаунта. Напишите в поддержку: {{ SUPPORT_EMAIL }}</p>
+      </aside>
+    </div>
+  </div>
+</section>
+{% endblock %}

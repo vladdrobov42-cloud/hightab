@@ -1,0 +1,48 @@
+{% extends "admin/hightab/base.html" %}
+
+{% block sub %}Это действие открывает персональные данные гостей, поэтому требует свежего подтверждения{% endblock %}
+
+{% block content %}
+
+<div class="panel" style="max-width:460px">
+  <h2>Повторная проверка</h2>
+
+  {% if error %}
+  <div style="background:rgba(255,77,79,.12);color:var(--bad);border:1px solid rgba(255,77,79,.3);
+              border-radius:9px;padding:10px 12px;font-size:13px;margin-bottom:14px">
+    {{ error }}
+  </div>
+  {% endif %}
+
+  <p style="color:var(--muted);font-size:13px;margin:0 0 16px">
+    Сессия подтверждает, что браузер авторизован. Она не подтверждает, что
+    за клавиатурой сейчас именно вы. Для выгрузки данных и других
+    необратимых действий нужен пароль, а при включённом втором факторе — ещё
+    и код из приложения.
+  </p>
+
+  <form method="post" action="{% url 'ht_admin:step_up' %}">
+    {% csrf_token %}
+    <input type="hidden" name="next" value="{{ next }}">
+
+    <label style="display:block;font-size:12.5px;color:var(--muted);margin-bottom:6px">Пароль</label>
+    <input type="password" name="password" autocomplete="current-password" required autofocus
+           style="width:100%;padding:10px 12px;border-radius:9px;border:1px solid var(--line);
+                  background:var(--panel2);color:var(--text);font-size:14px;margin-bottom:14px;outline:none">
+
+    {% if needs_totp %}
+    <label style="display:block;font-size:12.5px;color:var(--muted);margin-bottom:6px">
+      Код из приложения
+    </label>
+    <input type="text" name="totp" inputmode="numeric" autocomplete="one-time-code"
+           pattern="[0-9 ]*" placeholder="000 000"
+           style="width:100%;padding:10px 12px;border-radius:9px;border:1px solid var(--line);
+                  background:var(--panel2);color:var(--text);font-size:16px;letter-spacing:2px;
+                  margin-bottom:14px;outline:none">
+    {% endif %}
+
+    <button class="btn p" type="submit" style="width:100%;justify-content:center">Подтвердить</button>
+  </form>
+</div>
+
+{% endblock %}

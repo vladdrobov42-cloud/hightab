@@ -1,0 +1,56 @@
+{% extends "base.html" %}
+{% block title %}Настройка TOTP — HIGHTAB{% endblock %}
+{% block content %}
+<section class="page-head">
+  <div class="shell page-head__row">
+    <div>
+      <p class="eyebrow"><span></span> ДВУХФАКТОРНАЯ АУТЕНТИФИКАЦИЯ</p>
+      <h1>Подключите TOTP</h1>
+      <p class="page-head__lead">Отсканируйте код в приложении-аутентификаторе и введите шестизначный код.</p>
+    </div>
+    <a href="{% url 'accounts:mfa' %}" class="btn btn--ghost">← Назад</a>
+  </div>
+</section>
+
+<section class="sec">
+  <div class="shell">
+    <div class="cab-layout">
+      <div>
+        <div class="form-card">
+          <h2 class="form-card__title">Шаг 1. Отсканируйте QR-код</h2>
+          {% if qr_png %}
+            <div style="text-align:center;margin:18px 0">
+              <img src="{{ qr_png }}" alt="QR-код для TOTP" width="240" height="240"
+                   style="background:#fff;padding:12px;border-radius:var(--r);border:1px solid var(--line2)" />
+            </div>
+          {% endif %}
+          <p class="f__hint">
+            Если QR-код не сканируется, введите ключ вручную:
+          </p>
+          <p style="font-family:var(--fm);font-size:15px;letter-spacing:.08em;word-break:break-all;
+                    background:var(--surf2);border:1px solid var(--line2);padding:12px;border-radius:var(--r);margin:10px 0">
+            {{ secret }}
+          </p>
+          <p class="f__hint">
+            Приложения: Google Authenticator, Microsoft Authenticator, 1Password, Authy.
+          </p>
+        </div>
+      </div>
+
+      <aside class="form-card">
+        <h2 class="form-card__title">Шаг 2. Подтвердите код</h2>
+        <form method="post">
+          {% csrf_token %}
+          <label class="f"><span>Код из приложения</span>{{ form.code }}</label>
+          {% for error in form.code.errors %}<p class="f__hint" style="color:var(--red)">{{ error }}</p>{% endfor %}
+          <button class="btn btn--red btn--block">Подтвердить и включить</button>
+        </form>
+        <p class="f__hint">
+          Код действует 30 секунд. Если код не подходит — проверьте, что время на телефоне
+          синхронизировано с сетью.
+        </p>
+      </aside>
+    </div>
+  </div>
+</section>
+{% endblock %}

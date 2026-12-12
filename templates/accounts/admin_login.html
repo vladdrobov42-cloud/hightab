@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block title %}Вход для администраторов — HIGHTAB{% endblock %}
+{% block content %}
+<section class="sec auth-sec">
+  <div class="shell admin-login">
+    <div class="admin-login__card form-card">
+      <p class="eyebrow"><span></span> ADMIN ACCESS</p>
+      <h1>Панель управления</h1>
+      <p class="f__hint">Доступ только для администраторов клуба. Все попытки входа логируются с IP-адресом.</p>
+      <form method="post" novalidate autocomplete="off">
+        {% csrf_token %}
+        <input type="hidden" name="next" value="{{ request.GET.next }}" />
+        <label class="f"><span>Email администратора</span>{{ form.email }}{% if form.email.errors %}<em class="f__err">{{ form.email.errors.0 }}</em>{% endif %}</label>
+        <label class="f"><span>Пароль</span>{{ form.password }}{% if form.password.errors %}<em class="f__err">{{ form.password.errors.0 }}</em>{% endif %}</label>
+        <label class="f"><span>Код 2FA (если включён)</span>{{ form.totp }}</label>
+        <button class="btn btn--red btn--block btn--lg">Войти в панель</button>
+      </form>
+      <div class="admin-login__note">
+        <b>Защита:</b> лимит 5 попыток / 15 минут · журнал событий · блокировка по IP.
+      </div>
+    </div>
+  </div>
+</section>
+{% endblock %}

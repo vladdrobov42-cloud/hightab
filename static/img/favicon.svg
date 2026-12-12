@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="HIGHTAB">
+  <defs>
+    <linearGradient id="glow" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ff4b44"/>
+      <stop offset="0.55" stop-color="#e5322d"/>
+      <stop offset="1" stop-color="#8e1613"/>
+    </linearGradient>
+    <filter id="soft" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="1.6"/>
+    </filter>
+  </defs>
+  <rect width="64" height="64" rx="12" fill="#0a0a0b"/>
+  <!-- monitor body -->
+  <rect x="8" y="11" width="48" height="32" rx="3" fill="none" stroke="url(#glow)" stroke-width="3" filter="url(#soft)"/>
+  <rect x="8" y="11" width="48" height="32" rx="3" fill="none" stroke="#e5322d" stroke-width="2.4"/>
+  <!-- screen sweep -->
+  <path d="M8 33 H23 C28 33 28 25 34 25 H56" fill="none" stroke="#e5322d" stroke-width="3.2" stroke-linecap="round"/>
+  <!-- stand -->
+  <path d="M32 43 v7" stroke="#e5322d" stroke-width="2.6" stroke-linecap="round"/>
+  <path d="M22 52 h20" stroke="#e5322d" stroke-width="2.6" stroke-linecap="round"/>
+</svg>

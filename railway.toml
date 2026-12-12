@@ -1,0 +1,26 @@
+# HIGHTAB — Railway config
+#
+# Railway builds the Dockerfile directly. The database stays in Supabase, so
+# this file only describes the web service.
+#
+# Deploy:
+#   1. Railway → New Project → Deploy from GitHub repo.
+#   2. Variables → add DATABASE_URL (Supabase session pooler, port 5432),
+#      DB_SSLMODE=verify-full, DB_SSLROOTCERT=/app/var/supabase-ca.crt and
+#      MASTER_ENCRYPTION_KEY (generate once, then never change it).
+#   3. Railway sets PORT automatically; the app reads it.
+
+[build]
+builder = "DOCKERFILE"
+dockerfilePath = "Dockerfile"
+
+[deploy]
+healthcheckPath = "/healthz/"
+healthcheckTimeout = 120
+restartPolicyType = "ON_FAILURE"
+restartPolicyMaxRetries = 5
+numReplicas = 1
+
+[service]
+# var/ holds the key ring cache and uploads; attach a volume here in the UI
+volumeMount = "/app/var"

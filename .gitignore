@@ -1,0 +1,45 @@
+# --- Python ---------------------------------------------------------------
+.venv/
+venv/
+__pycache__/
+*.pyc
+*.pyo
+*.sqlite3
+*.db
+db.sqlite3
+
+# --- build output ---------------------------------------------------------
+staticfiles/
+media/
+
+# --- secrets: never commit these ------------------------------------------
+# The working copy keeps its secrets *outside* the project directory
+# (~/hightab-secrets). These rules are the second line of defence for the
+# case where someone drops a file back in.
+.env
+.env.*
+!.env.example
+RENDER-ENV.txt
+*.key
+*.pem
+secrets/
+secret/
+*.p12
+*.jks
+credentials.json
+service-account*.json
+
+# --- runtime state --------------------------------------------------------
+# Everything in var/ is machine-local (key ring cache, generated keys).
+# The single exception is the Supabase CA chain: it is a public root
+# certificate with no private key, and the image needs it to negotiate
+# sslmode=verify-full.
+var/*
+!var/supabase-ca.crt
+
+# --- OS / editor ----------------------------------------------------------
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
