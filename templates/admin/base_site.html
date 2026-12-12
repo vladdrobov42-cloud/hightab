@@ -3,11 +3,24 @@
 
 {% block title %}{% if subtitle %}{{ subtitle }} · {% endif %}{% if title %}{{ title }} · {% endif %}HIGHTAB{% endblock %}
 
-{% block extrastyle %}
+{% block extrastyle %}{{ block.super }}{% endblock %}
+
+{% comment %}
+  Подключаем последним: change_list.html и responsive.css грузят свои стили
+  в extrahead/responsive ПОСЛЕ extrastyle. Если отдать наш файл туда, штатные
+  правила перебивают тёмную тему — контент остаётся светлым ( см. скриншот ).
+  blockbots — последний блок в <head>, так что наш CSS гарантированно последний.
+{% endcomment %}
+{% block blockbots %}
   {{ block.super }}
   <link rel="stylesheet" href="{% static 'css/admin_panel.css' %}">
 {% endblock %}
 
+{% comment %}
+  Штатный переключатель темы не нужен: панель всегда тёмная. Если оставить
+  dark_mode.css, он выставит data-theme="light" и его переменные перебьют
+  нашу палитру — отсюда белые полосы в change-list.
+{% endcomment %}
 {% block dark-mode-vars %}{% endblock %}
 
 {% block branding %}

@@ -7,7 +7,8 @@
  * перекрашиваем и перекладываем разметку Django, не трогая его JavaScript:
  * формы, фильтры и action'ы остаются штатными и рабочими.
  */
-:root {
+/* Специфичность выше, чем у :root и [data-theme] из dark_mode.css. */
+html, html[data-theme], html[data-theme="light"], html[data-theme="dark"], :root {
   --ht-bg: #0a0b0f;
   --ht-panel: #111318;
   --ht-panel2: #161922;
@@ -16,6 +17,30 @@
   --ht-muted: #8b93a7;
   --ht-accent: #ff2d55;
   --ht-green: #00e5a0;
+  /* Перекрываем переменные самого Django — они задают цвета его виджетов. */
+  --primary: #ff2d55;
+  --body-bg: #0a0b0f;
+  --body-fg: #e8eaf0;
+  --body-quiet-color: #8b93a7;
+  --body-loud-color: #ffffff;
+  --header-bg: #111318;
+  --header-color: #e8eaf0;
+  --header-link-color: #8b93a7;
+  --darkened-bg: #161922;
+  --selected-bg: #1c202b;
+  --border-color: #232733;
+  --table-bg: #111318;
+  --table-border-color: #232733;
+  --button-bg: #161922;
+  --button-hover-bg: #1c202b;
+  --button-fg: #e8eaf0;
+  --link-fg: #ff5c7a;
+  --link-hover-fg: #ff2d55;
+  --hairline-color: #232733;
+  --selected-row: #1c202b;
+  --accent: #ff2d55;
+  --primary-button-bg: #ff2d55;
+  --primary-button-hover-bg: #ff5c7a;
 }
 
 html, body {
@@ -187,6 +212,37 @@ div.breadcrumbs a { color: var(--ht-muted) !important; }
   letter-spacing: .7px;
   padding: 11px 16px !important;
 }
+/* Django размечает change-list массой внутренних блоков, у каждого из которых
+   свой светлый фон в штатных стилях. Перекрываем их все явно — именно они
+   давали белые полосы на скриншоте, хотя общий фон уже был тёмным. */
+#toolbar, #changelist-form, #changelist .module, .module .results,
+.results, #changelist-filter, #changelist-search, .actions, .actions *,
+#result_list thead th, #result_list tbody tr, #result_list tbody td,
+#result_list tbody tr:nth-child(even), #result_list tbody tr:nth-child(odd),
+.field-*, .action-checkbox, .action-checkbox-column,
+#changelist-form .actions, #changelist-form .actions label,
+#changelist .paginator, #changelist .toplinks {
+  background: transparent !important;
+  color: var(--ht-text) !important;
+  box-shadow: none !important;
+}
+#toolbar, #changelist-form, #changelist .module, #changelist-filter,
+#changelist-search, .actions {
+  border-color: var(--ht-line) !important;
+}
+#result_list thead th {
+  background: var(--ht-panel2) !important;
+  color: var(--ht-muted) !important;
+}
+#result_list tbody tr:nth-child(odd) { background: rgba(255,255,255,.025) !important; }
+#result_list tbody tr:nth-child(even) { background: transparent !important; }
+#result_list tbody tr:hover { background: rgba(255,45,85,.07) !important; }
+#result_list tbody td { border-bottom: 1px solid rgba(255,255,255,.045) !important; }
+#result_list tbody td a { color: var(--ht-accent) !important; }
+#result_list .field-id, #result_list .action-checkbox-column {
+  border-right: 1px solid var(--ht-line) !important;
+}
+
 #content table, table#result_list { width: 100% !important; }
 #content th, #result_list thead th {
   background: var(--ht-panel2) !important;
