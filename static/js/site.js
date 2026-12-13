@@ -184,7 +184,7 @@
   (function () {
     var box = document.getElementById('snow');
     if (!box || reduceMotion.matches) return;
-    var count = window.matchMedia('(max-width:760px)').matches ? 12 : 28;
+    var count = window.matchMedia('(max-width:760px)').matches ? 20 : 28;
     var frag = document.createDocumentFragment();
     for (var f = 0; f < count; f++) {
       var flake = document.createElement('i');
@@ -198,4 +198,16 @@
     }
     box.appendChild(frag);
   })();
+
+  /* mobile rate cards: expand specs + booking via "Подробнее" */
+  var toggles = document.querySelectorAll('.rate__toggle');
+  for (var t = 0; t < toggles.length; t++) {
+    toggles[t].addEventListener('click', function () {
+      var more = this.nextElementSibling;
+      var open = more.classList.toggle('is-open');
+      this.setAttribute('aria-expanded', open ? 'true' : 'false');
+      this.querySelector('.rate__toggle-label').textContent = open ? 'Свернуть' : 'Подробнее';
+      this.querySelector('.rate__toggle-sign').textContent = open ? '−' : '+';
+    });
+  }
 })();

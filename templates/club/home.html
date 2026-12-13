@@ -103,10 +103,15 @@
           <h3>{{ t.name }}</h3>
           <p class="rate__price">{{ t.price_per_hour|floatformat:0 }}<small>BYN / час</small></p>
           <p class="rate__desc">{{ t.description }}</p>
-          <ul class="rate__list">
-            {% for f in t.features %}<li>{{ f }}</li>{% endfor %}
-          </ul>
-          <a href="{% url 'club:booking' %}?zone={{ t.code }}" class="btn {% if t.highlight %}btn--red{% else %}btn--line{% endif %} btn--block">Забронировать</a>
+          <button class="rate__toggle" type="button" aria-expanded="false" aria-controls="rate-more-{{ forloop.counter }}">
+            <span class="rate__toggle-label">Подробнее</span><span class="rate__toggle-sign" aria-hidden="true">+</span>
+          </button>
+          <div class="rate__more" id="rate-more-{{ forloop.counter }}">
+            <ul class="rate__list">
+              {% for f in t.features %}<li>{{ f }}</li>{% endfor %}
+            </ul>
+            <a href="{% url 'club:booking' %}?zone={{ t.code }}" class="btn {% if t.highlight %}btn--red{% else %}btn--line{% endif %} btn--block">Забронировать</a>
+          </div>
         </article>
       {% endfor %}
     </div>
