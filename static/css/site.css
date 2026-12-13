@@ -82,14 +82,42 @@ ul,ol,dl,dd{margin:0;padding:0}
 .flash--info{border-color:var(--gold)}
 
 /* ---------------- hero ---------------- */
-.hero{position:relative;min-height:100vh;display:flex;align-items:center;padding:120px 0 80px;overflow:hidden}
+.hero{position:relative;min-height:100vh;display:flex;align-items:center;padding:120px 0 80px;overflow:hidden;isolation:isolate}
 .hero__bg{position:absolute;inset:0;z-index:0;pointer-events:none}
-.hero__grid{position:absolute;inset:0;background-image:linear-gradient(var(--line) 1px,transparent 1px),linear-gradient(90deg,var(--line) 1px,transparent 1px);background-size:72px 72px;opacity:.28;mask-image:radial-gradient(ellipse at 50% 30%,#000 20%,transparent 78%)}
+.hero__grid{position:absolute;inset:-140px 0 0;background-image:linear-gradient(var(--line) 1px,transparent 1px),linear-gradient(90deg,var(--line) 1px,transparent 1px);background-size:72px 72px;opacity:.28;mask-image:radial-gradient(ellipse at 50% 30%,#000 20%,transparent 78%);transform:translate3d(0,var(--grid-y,0px),0)}
 .hero__glow{position:absolute;border-radius:50%;filter:blur(90px)}
-.hero__glow--a{width:520px;height:520px;background:rgba(229,50,45,.16);top:-120px;right:8%}
-.hero__glow--b{width:380px;height:380px;background:rgba(216,178,106,.06);bottom:-140px;left:10%}
-.hero__kanji{position:absolute;right:-2%;top:50%;transform:translateY(-50%);font:700 clamp(180px,26vw,420px)/1 var(--fh);color:rgba(255,255,255,.022);letter-spacing:-.04em;user-select:none}
+.hero__glow--a{width:520px;height:520px;background:rgba(229,50,45,.16);top:-120px;right:8%;transform:translate3d(0,var(--glow-a-y,0px),0)}
+.hero__glow--b{width:380px;height:380px;background:rgba(216,178,106,.06);bottom:-140px;left:10%;transform:translate3d(0,var(--glow-b-y,0px),0)}
+.hero__kanji{position:absolute;right:-2%;top:50%;font:700 clamp(180px,26vw,420px)/1 var(--fh);color:rgba(255,255,255,.03);letter-spacing:-.04em;user-select:none;transform:translate3d(0,calc(-50% + var(--kanji-y,0px)),0);opacity:var(--kanji-fade,1)}
+/* one passive scroll listener drives the transforms above; promoting only
+   these few layers keeps the parallax cheap on desktop */
+@media (min-width:761px) and (prefers-reduced-motion:no-preference){
+  .hero__kanji,.hero__grid,.hero__glow,.sec__watermark{will-change:transform}
+}
+/* on phones promote only the two moving layers that benefit most */
+@media (max-width:760px) and (prefers-reduced-motion:no-preference){
+  .hero__kanji,.hero__glow{will-change:transform}
+}
 .hero__in{position:relative;z-index:1;display:grid;grid-template-columns:1.15fr .85fr;gap:64px;align-items:center;width:100%}
+
+/* low-contrast snow: two repeating radial-gradient tiles, transform-only
+   animation. No canvas, no JS, no images — hidden on phones below. */
+.snow{position:absolute;inset:0;z-index:1;pointer-events:none;overflow:hidden;opacity:.68;
+  -webkit-mask-image:linear-gradient(to bottom,#000 0%,#000 58%,transparent 94%);
+  mask-image:linear-gradient(to bottom,#000 0%,#000 58%,transparent 94%)}
+.snow__layer{--drift:12px;position:absolute;inset:-220px 0 -180px;display:block;
+  background-image:radial-gradient(circle at 32px 44px,rgba(255,255,255,.34) 1.4px,transparent 2px);
+  background-size:180px 180px;animation:snow-fall 11s linear infinite}
+.snow__layer--b{--drift:-16px;
+  background-image:radial-gradient(circle at 96px 108px,rgba(255,255,255,.22) 1.6px,transparent 2.2px);
+  background-size:180px 180px;animation-duration:17s;animation-delay:-6s;opacity:.85}
+/* the horizontal drift returns to 0 at the loop boundary, so the tile
+   still repeats seamlessly while the flakes feel less mechanical */
+@keyframes snow-fall{
+  0%{transform:translate3d(0,-180px,0)}
+  50%{transform:translate3d(var(--drift),-90px,0)}
+  100%{transform:translate3d(0,0,0)}
+}
 .eyebrow{display:flex;align-items:center;gap:12px;font:600 11px/1 var(--fb);letter-spacing:.24em;text-transform:uppercase;color:var(--mu);margin-bottom:22px}
 .eyebrow span{width:34px;height:1px;background:var(--red)}
 .hero__h1{font-size:clamp(56px,8vw,104px);letter-spacing:.01em;line-height:.92}
@@ -125,13 +153,22 @@ ul,ol,dl,dd{margin:0;padding:0}
 
 /* ticker */
 .ticker{overflow:hidden;border-block:1px solid var(--line);background:#0c0c0e;padding:14px 0}
-.ticker__track{display:flex;gap:28px;align-items:center;white-space:nowrap;animation:slide 38s linear infinite;font:600 13px/1 var(--fh);letter-spacing:.34em;color:var(--mu2)}
+/* the track must size to its content: with a block-level flex box the
+   browser clamps it to 100% and translateX(-50%) jumps mid-content */
+.ticker__track{display:flex;width:max-content;white-space:nowrap;animation:slide 60s linear infinite;font:600 13px/1 var(--fh);letter-spacing:.34em;color:var(--mu2)}
+.ticker__group{display:flex;align-items:center;gap:28px;flex:none;padding-right:28px}
 .ticker__track i{color:var(--red);font-style:normal;font-size:9px}
 @keyframes slide{to{transform:translateX(-50%)}}
 
 /* ---------------- sections ---------------- */
-.sec{padding:104px 0;position:relative}
+.sec{padding:104px 0;position:relative;overflow:hidden}
 .sec--alt{background:var(--bg2);border-block:1px solid var(--line)}
+.sec>.shell{position:relative;z-index:1}
+/* faint kanji watermark, shifted slowly by the same scroll loop as the hero */
+.sec__watermark{position:absolute;right:-2%;top:50%;z-index:0;pointer-events:none;user-select:none;
+  font:700 clamp(150px,21vw,320px)/1 var(--fh);color:rgba(255,255,255,.016);letter-spacing:-.04em;
+  transform:translate3d(0,calc(-50% + var(--shift,0px)),0)}
+.sec__watermark--left{right:auto;left:-4%}
 .sec__head{display:flex;justify-content:space-between;align-items:flex-end;gap:48px;margin-bottom:52px}
 .sec__head h2{font-size:clamp(30px,3.4vw,46px)}
 .sec__lead{max-width:440px;color:var(--mu);font-size:15px}
@@ -381,12 +418,35 @@ ul,ol,dl,dd{margin:0;padding:0}
   .hdr__act .btn--red{padding:9px 12px;font-size:11px}
   .hdr__act .btn--ghost{padding:9px 12px;font-size:11px}
   .chip--live{display:none}
+  /* phones keep snow/glow/parallax, but with a lighter, slower profile */
+  .grain,.ticker,.quote,.ftr__sec,.ftr__brand p{display:none}
+  .hdr{backdrop-filter:none;-webkit-backdrop-filter:none;background:rgba(10,10,11,.96)}
+  .hdr.is-scrolled{background:rgba(10,10,11,.98)}
   .hero{padding-top:104px;min-height:auto}
   .hero__h1{font-size:clamp(38px,12vw,64px)}
-  .hero__kanji{font-size:clamp(140px,44vw,240px);right:-8%}
+  .hero__kanji{font-size:clamp(140px,44vw,240px);right:-8%;color:rgba(255,255,255,.026);
+    opacity:var(--kanji-fade,1);transform:translate3d(0,calc(-50% + var(--kanji-y,0px)),0)}
+  .hero__grid{inset:-100px 0 0;opacity:.16}
+  .hero__glow{filter:blur(48px)}
+  .hero__glow--a{width:240px;height:240px;top:-60px;right:-6%;background:rgba(229,50,45,.13)}
+  .hero__glow--b{width:180px;height:180px;bottom:-60px;left:-4%;background:rgba(216,178,106,.05)}
+  .snow{opacity:.46}
+  .snow__layer{--drift:8px}
+  .snow__layer--b{display:none}
+  .sec__watermark{font-size:clamp(110px,34vw,190px);color:rgba(255,255,255,.012)}
+  .term{display:none}
+  .livecard{padding:14px}
+  .livecard__grid{display:none}
   .hero__stats{grid-template-columns:repeat(2,1fr);gap:20px}
+  /* keep only "64 seats" and "free now" — monitor/network numbers are noise here */
+  .hero__stats>div:nth-child(2),.hero__stats>div:nth-child(4){display:none}
+  .btn--lg{padding:13px 18px;font-size:11.5px}
   .cards,.rates,.zones,.stats-row{grid-template-columns:1fr}
-  .sec{padding:72px 0}
+  .card{padding:22px 20px}
+  .infobox{padding:18px}
+  .page-head{padding-top:112px}
+  .sec{padding:56px 0}
+  .aside{gap:12px}
   .sec__head{flex-direction:column;align-items:flex-start;gap:18px;margin-bottom:36px}
   .f-row{grid-template-columns:1fr}
   .ticket__grid{grid-template-columns:repeat(2,1fr)}
@@ -400,7 +460,7 @@ ul,ol,dl,dd{margin:0;padding:0}
   .brand__text{font-size:14px;letter-spacing:.12em}
   .hdr__act .btn--red,.hdr__act .btn--ghost{padding:8px 10px;font-size:10px}
   .hero__h1{font-size:clamp(32px,11vw,48px)}
-  .hero__stats{grid-template-columns:1fr}
+  .hero__stats{grid-template-columns:repeat(2,1fr);gap:14px}
   .ftr__cols{grid-template-columns:1fr}
   .ticket__grid{grid-template-columns:1fr}
 }
