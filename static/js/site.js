@@ -177,4 +177,25 @@
       reduceMotion.addListener(onModeChange);
     }
   })();
+
+  /* Individual snowflakes: every flake gets its own position, size,
+     opacity, speed and sideways drift, so the pattern never repeats.
+     One DOM pass, CSS animations do the rest. */
+  (function () {
+    var box = document.getElementById('snow');
+    if (!box || reduceMotion.matches) return;
+    var count = window.matchMedia('(max-width:760px)').matches ? 12 : 28;
+    var frag = document.createDocumentFragment();
+    for (var f = 0; f < count; f++) {
+      var flake = document.createElement('i');
+      flake.style.setProperty('--x', (Math.random() * 100).toFixed(2) + 'vw');
+      flake.style.setProperty('--s', (1 + Math.random() * 1.7).toFixed(2) + 'px');
+      flake.style.setProperty('--a', (0.14 + Math.random() * 0.24).toFixed(2));
+      flake.style.setProperty('--d', (9 + Math.random() * 13).toFixed(2) + 's');
+      flake.style.setProperty('--delay', (-Math.random() * 20).toFixed(2) + 's');
+      flake.style.setProperty('--drift', ((Math.random() * 2 - 1) * 42).toFixed(1) + 'px');
+      frag.appendChild(flake);
+    }
+    box.appendChild(frag);
+  })();
 })();

@@ -100,23 +100,20 @@ ul,ol,dl,dd{margin:0;padding:0}
 }
 .hero__in{position:relative;z-index:1;display:grid;grid-template-columns:1.15fr .85fr;gap:64px;align-items:center;width:100%}
 
-/* low-contrast snow: two repeating radial-gradient tiles, transform-only
-   animation. No canvas, no JS, no images — hidden on phones below. */
-.snow{position:absolute;inset:0;z-index:1;pointer-events:none;overflow:hidden;opacity:.68;
+/* low-contrast snow: individual flakes with randomised size, opacity,
+   speed and drift, created once by site.js. Transform/opacity only —
+   no canvas, images or repeating pattern. */
+.snow{position:absolute;inset:0;z-index:1;pointer-events:none;overflow:hidden;opacity:.72;
   -webkit-mask-image:linear-gradient(to bottom,#000 0%,#000 58%,transparent 94%);
   mask-image:linear-gradient(to bottom,#000 0%,#000 58%,transparent 94%)}
-.snow__layer{--drift:12px;position:absolute;inset:-220px 0 -180px;display:block;
-  background-image:radial-gradient(circle at 32px 44px,rgba(255,255,255,.34) 1.4px,transparent 2px);
-  background-size:180px 180px;animation:snow-fall 11s linear infinite}
-.snow__layer--b{--drift:-16px;
-  background-image:radial-gradient(circle at 96px 108px,rgba(255,255,255,.22) 1.6px,transparent 2.2px);
-  background-size:180px 180px;animation-duration:17s;animation-delay:-6s;opacity:.85}
-/* the horizontal drift returns to 0 at the loop boundary, so the tile
-   still repeats seamlessly while the flakes feel less mechanical */
+.snow i{position:absolute;top:-12px;left:var(--x);width:var(--s);height:var(--s);
+  border-radius:50%;background:rgba(255,255,255,var(--a));opacity:0;
+  animation:snow-fall var(--d) linear var(--delay) infinite}
 @keyframes snow-fall{
-  0%{transform:translate3d(0,-180px,0)}
-  50%{transform:translate3d(var(--drift),-90px,0)}
-  100%{transform:translate3d(0,0,0)}
+  0%{transform:translate3d(0,-12px,0);opacity:0}
+  10%{opacity:1}
+  90%{opacity:1}
+  100%{transform:translate3d(var(--drift),105vh,0);opacity:0}
 }
 .eyebrow{display:flex;align-items:center;gap:12px;font:600 11px/1 var(--fb);letter-spacing:.24em;text-transform:uppercase;color:var(--mu);margin-bottom:22px}
 .eyebrow span{width:34px;height:1px;background:var(--red)}
@@ -155,7 +152,7 @@ ul,ol,dl,dd{margin:0;padding:0}
 .ticker{overflow:hidden;border-block:1px solid var(--line);background:#0c0c0e;padding:14px 0}
 /* the track must size to its content: with a block-level flex box the
    browser clamps it to 100% and translateX(-50%) jumps mid-content */
-.ticker__track{display:flex;width:max-content;white-space:nowrap;animation:slide 60s linear infinite;font:600 13px/1 var(--fh);letter-spacing:.34em;color:var(--mu2)}
+.ticker__track{display:flex;width:max-content;white-space:nowrap;animation:slide 100s linear infinite;font:600 13px/1 var(--fh);letter-spacing:.34em;color:var(--mu2)}
 .ticker__group{display:flex;align-items:center;gap:28px;flex:none;padding-right:28px}
 .ticker__track i{color:var(--red);font-style:normal;font-size:9px}
 @keyframes slide{to{transform:translateX(-50%)}}
@@ -430,9 +427,7 @@ ul,ol,dl,dd{margin:0;padding:0}
   .hero__glow{filter:blur(48px)}
   .hero__glow--a{width:240px;height:240px;top:-60px;right:-6%;background:rgba(229,50,45,.13)}
   .hero__glow--b{width:180px;height:180px;bottom:-60px;left:-4%;background:rgba(216,178,106,.05)}
-  .snow{opacity:.46}
-  .snow__layer{--drift:8px}
-  .snow__layer--b{display:none}
+  .snow{opacity:.5}
   .sec__watermark{font-size:clamp(110px,34vw,190px);color:rgba(255,255,255,.012)}
   .term{display:none}
   .livecard{padding:14px}
