@@ -107,10 +107,12 @@
             <span class="rate__toggle-label">Подробнее</span><span class="rate__toggle-sign" aria-hidden="true">+</span>
           </button>
           <div class="rate__more" id="rate-more-{{ forloop.counter }}">
-            <ul class="rate__list">
-              {% for f in t.features %}<li>{{ f }}</li>{% endfor %}
-            </ul>
-            <a href="{% url 'club:booking' %}?zone={{ t.code }}" class="btn {% if t.highlight %}btn--red{% else %}btn--line{% endif %} btn--block">Забронировать</a>
+            <div class="rate__more-in">
+              <ul class="rate__list">
+                {% for f in t.features %}<li>{{ f }}</li>{% endfor %}
+              </ul>
+              <a href="{% url 'club:booking' %}?zone={{ t.code }}" class="btn {% if t.highlight %}btn--red{% else %}btn--line{% endif %} btn--block">Забронировать</a>
+            </div>
           </div>
         </article>
       {% endfor %}
