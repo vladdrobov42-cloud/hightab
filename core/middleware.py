@@ -161,6 +161,34 @@ _HOSTILE_METHODS = {"TRACE", "TRACK", "CONNECT", "PROPFIND", "PROPPATCH",
                     "MKCOL", "COPY", "MOVE", "LOCK", "UNLOCK", "SEARCH"}
 
 
+class HealthHostMiddleware:
+    """
+    Normalise Host for the liveness probe.
+
+    Render's internal probe can call the container with a hostname that is not
+    in ALLOWED_HOSTS.  Django's own middlewares call ``get_host()`` and answer
+    400, so the container looks dead and the platform keeps serving the old
+    build.  The probe carries no user input, so pinning its Host to a known
+    allowed value is safe.
+    """
+
+    def __init__(self, get_response):
+        self.get_response = get_response
+
+    def __call__(self, request):
+        if request.path == "/healthz/":
+            allowed = [
+                h for h in (getattr(settings, "ALLOWED_HOSTS", []) or [])
+                if h != "*" and not h.startswith("*.")
+            ]
+            host = "localhost" if "localhost" in allowed else (
+                allowed[0].lstrip(".") if allowed else "testserver"
+            )
+            request.META["HTTP_HOST"] = host
+            request.META["HTTP_X_FORWARDED_HOST"] = host
+        return self.get_response(request)
+
+
 class BanGateMiddleware:
     """
     First line of defence: reject banned callers, ban scanners, throttle floods.
@@ -175,6 +203,11 @@ class BanGateMiddleware:
 
     def __call__(self, request):
         from core.bans import ban_request, is_banned
+
+        if request.path == "/healthz/":
+            # Liveness probe must never be blocked by a ban or a counter:
+            # otherwise Render treats a perfectly healthy container as dead.
+            return self.get_response(request)
 
         ip = client_ip(request)
         active = is_banned("ip", ip) or is_banned("subnet", subnet_of(ip))
@@ -239,6 +272,12 @@ class HostGuardMiddleware:
     def __call__(self, request):
         from django.core.exceptions import DisallowedHost
 
+        # Render's internal probe may use a container hostname that is not a
+        # public ALLOWED_HOSTS entry.  A health check is not user-facing input,
+        # so exempt it — otherwise a healthy container never becomes live and
+        # the platform keeps serving the previous build forever.
+        if request.path == "/healthz/":
+            return self.get_response(request)
         try:
             request.get_host()
         except DisallowedHost:
@@ -441,10 +480,12 @@ class WAFMiddleware:
         if not self.enabled:
             return self.get_response(request)
 
-        # 1. header sanitising — strip hop-by-hop and spoofing headers
+        # 1. header sanitising — strip hop-by-hop and spoofing headers.
+        # Django's ``request.headers`` (HttpHeaders) is read-only: the old
+        # ``del request.headers[name]`` raised TypeError as soon as a proxy
+        # actually sent one of these headers.  Delete from META instead.
         for name in _STRIPPED_REQUEST_HEADERS:
-            if name in request.headers:
-                del request.headers[name]
+            request.META.pop("HTTP_" + name.upper().replace("-", "_"), None)
 
         # 2. banned user agents
         ua = request.headers.get("User-Agent", "").lower()

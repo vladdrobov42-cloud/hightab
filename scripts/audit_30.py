@@ -430,6 +430,17 @@ valid_forwarded = bool(forwarded) and all(
     _valid_ip(item) for item in forwarded.split(",") if item
 )
 check(59, "gunicorn --forwarded-allow-ips валиден", valid_forwarded, forwarded)
+
+with override_settings(ALLOWED_HOSTS=["testserver"]):
+    probe = Client(REMOTE_ADDR=IP_PUBLIC, HTTP_HOST="evil.example")
+    health = probe.get("/healthz/")
+check(60, "healthz не зависит от Host-заголовка",
+      health.status_code == 200, f"HTTP {health.status_code}")
+
+spoofed_host = Client(REMOTE_ADDR=IP_PUBLIC, HTTP_X_FORWARDED_HOST="evil.example")
+r = spoofed_host.get("/")
+check(61, "WAF вырезает X-Forwarded-Host без 500",
+      r.status_code == 200, f"HTTP {r.status_code}")
 reset_state()
 
 failed = [x for x in results if not x[2]]

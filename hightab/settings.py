@@ -127,6 +127,8 @@ INSTALLED_APPS = [
 ]
 
 MIDDLEWARE = [
+    # Liveness probe Host normalisation must be absolutely first.
+    "core.middleware.HealthHostMiddleware",
     # must run before CsrfViewMiddleware so the proxied origin is trusted
     "core.middleware.ProxyOriginMiddleware",
     # Ban gate, hostile-path trap and flood control run before anything costly.
