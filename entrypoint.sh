@@ -166,11 +166,13 @@ python manage.py ensure_admin
 
 python manage.py collectstatic --noinput --clear >/dev/null
 
-# Доверяем X-Forwarded-* только Known proxy-сетям. "*" позволял клиенту
-# подменить REMOTE_ADDR через X-Forwarded-For и обойти лимиты/баны.
-# Если edge Render приходит с публичным адресом, задайте FORWARDED_ALLOW_IPS
-# в переменных окружения — но NEVER "*".
-_FORWARDED_ALLOW="${FORWARDED_ALLOW_IPS:-127.0.0.1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16}"
+# Gunicorn принимает здесь ТОЛЬКО адреса, не CIDR: попытка передать
+# 10.0.0.0/8 валит запуск процесса ("does not appear to be an IPv4 or
+# IPv6 address"). Настоящий разбор X-Forwarded-For делает Django
+# (core.middleware.client_ip) — он читает заголовок справа и проверяет
+# доверенные сети сам.  Поэтому gunicorn не должен переписывать
+# REMOTE_ADDR по клиентскому заголовку: оставляем только loopback.
+_FORWARDED_ALLOW="${FORWARDED_ALLOW_IPS:-127.0.0.1,::1}"
 
 exec gunicorn hightab.wsgi:application \
     --bind "0.0.0.0:${PORT:-8000}" \

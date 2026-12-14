@@ -11,10 +11,13 @@
 """
 from __future__ import annotations
 
+import ipaddress
 import os
+import re
 import secrets
 import sys
 import time
+from pathlib import Path
 
 import pyotp
 
@@ -70,6 +73,14 @@ results: list[tuple[int, str, bool, str]] = []
 def check(n: int, name: str, ok: bool, detail: str = "") -> None:
     results.append((n, name, bool(ok), detail))
     print(f"{n:2}. {'OK  ' if ok else 'FAIL'} {name}" + (f" — {detail}" if detail else ""))
+
+
+def _valid_ip(value: str) -> bool:
+    try:
+        ipaddress.ip_address(value.strip())
+        return True
+    except ValueError:
+        return False
 
 
 def reset_state() -> None:
@@ -409,6 +420,16 @@ r = anon.post("/account/register/", {
 })
 check(58, "регистрация не раскрывает существование email",
       b"\u042d\u0442\u043e\u0442 email \u0443\u0436\u0435 \u0437\u0430\u0440\u0435\u0433\u0438\u0441\u0442\u0440\u0438\u0440\u043e\u0432\u0430\u043d" not in r.content)
+
+# Gunicorn валидирует --forwarded-allow-ips как список IP, CIDR там нельзя:
+# неверное значение роняет старт контейнера после успешных миграций.
+entrypoint = Path(ROOT, "entrypoint.sh").read_text(encoding="utf-8")
+match = re.search(r"_FORWARDED_ALLOW=\"\$\{FORWARDED_ALLOW_IPS:-([^}]*)\}\"", entrypoint)
+forwarded = match.group(1) if match else ""
+valid_forwarded = bool(forwarded) and all(
+    _valid_ip(item) for item in forwarded.split(",") if item
+)
+check(59, "gunicorn --forwarded-allow-ips валиден", valid_forwarded, forwarded)
 reset_state()
 
 failed = [x for x in results if not x[2]]
