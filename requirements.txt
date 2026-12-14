@@ -16,7 +16,7 @@ cryptography==51.0.1
 # --- MFA: TOTP (#3) and WebAuthn / passkeys (#2) ---------------------------
 pyotp>=2.9.0
 webauthn>=2.2.0
-qrcode[pil]>=7.4.2
+qrcode[pil]>=8.2
 Pillow>=10.4.0
 
 # --- outbound HTTP for the breached-password check (#30) -------------------
