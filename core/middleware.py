@@ -122,6 +122,22 @@ def client_ip(request) -> str:
     fwd = request.META.get("HTTP_X_FORWARDED_FOR", "")
     remote = request.META.get("REMOTE_ADDR", "") or "0.0.0.0"
     trust = is_proxy_address(remote) or bool(getattr(settings, "TRUST_PROXY_HEADERS", False))
+    if trust:
+        # Render terminates traffic at its own Cloudflare edge.  In some
+        # configurations XFF only contains proxy addresses while the real
+        # visitor is in CF-Connecting-IP (which Cloudflare always overwrites).
+        # Without this, a probe would ban a whole CDN egress /24 — i.e. all
+        # visitors behind that POP — instead of one attacker.
+        for header in ("HTTP_CF_CONNECTING_IP", "HTTP_TRUE_CLIENT_IP"):
+            candidate = (request.META.get(header) or "").strip()
+            if not candidate:
+                continue
+            try:
+                ipaddress.ip_address(candidate)
+            except ValueError:
+                continue
+            if not is_proxy_address(candidate):
+                return candidate
     if fwd and trust:
         candidates = [part.strip() for part in fwd.split(",") if part.strip()]
         for candidate in reversed(candidates):

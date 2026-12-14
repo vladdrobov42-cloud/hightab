@@ -441,6 +441,17 @@ spoofed_host = Client(REMOTE_ADDR=IP_PUBLIC, HTTP_X_FORWARDED_HOST="evil.example
 r = spoofed_host.get("/")
 check(61, "WAF вырезает X-Forwarded-Host без 500",
       r.status_code == 200, f"HTTP {r.status_code}")
+
+with override_settings(TRUST_PROXY_HEADERS=True):
+    cf_request = rf.get("/", REMOTE_ADDR="172.64.200.5",
+                        HTTP_CF_CONNECTING_IP="198.51.100.77")
+    cf_ip = client_ip(cf_request)
+check(62, "CF-Connecting-IP даёт реального клиента",
+      cf_ip == "198.51.100.77", cf_ip)
+spoof_cf = rf.get("/", REMOTE_ADDR="203.0.113.5",
+                  HTTP_CF_CONNECTING_IP="1.2.3.4")
+check(63, "CF-Connecting-IP не доверяется напрямую",
+      client_ip(spoof_cf) == "203.0.113.5", client_ip(spoof_cf))
 reset_state()
 
 failed = [x for x in results if not x[2]]
