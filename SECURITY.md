@@ -145,18 +145,34 @@ placeholder-значение в примере, реальных секрето�
 Эти пункты не решаются кодом приложения — они инфраструктурные. Честный
 список, чтобы не создавать ложного впечатления:
 
-- **DDoS L3/L4** — только уровень CDN/провайдера. Что включить на Cloudflare
-  (обернув `hightab.onrender.com` за CDN): Proxy mode «Proxied» (оранжевое
-  облако), Security level «High», «Under Attack» при инциденте, WAF Managed
-  Rules + OWASP, Rate Limiting 200 запросов/мин на IP и 20 на `/account/*`,
-  Bot Fight Mode, режим «I'm Under Attack»; на Render — только origin,
-  принимающий трафик с IP Cloudflare (список `TRUSTED_PROXY_CIDRS`).
-- **DNSSEC и DNS-политика домена** — записи на стороне регистратора, не в коде.
-  Минимальный набор: включить DNSSEC (DS-запись у регистратора), `CAA 0 issue
-  "letsencrypt.org"`, `CAA 0 issuewild ";"`, `CNAME hightab →
-  hightab.onrender.com`, `TXT _dmarc` с `v=DMARC1; p=reject; rua=mailto:...`,
-  `TXT @` с `v=spf1 -all` (почта только через внешний сервис), DKIM — публичный
-  ключ того сервиса, который реально отправляет письма.
+- **DDoS L3/L4** — только уровень CDN/провайдера. Важно: `hightab.onrender.com`
+  — домен самого Render, и правил Cloudflare для него владелец сайта не
+  настраивает. Для своих правил нужен **свой домен**, добавленный в Cloudflare
+  (full setup), с `CNAME → hightab.onrender.com` в оранжевом режиме «Proxied».
+  Затем в Cloudflare: Security → Settings → Security level «High» и Bot Fight
+  Mode; при атаке — «Under Attack Mode»; Security → Security rules →
+  Custom rules (на Free до 5 правил, регулярные выражения недоступны): Block
+  для `URI Path contains /.env`, `/.git/`, `/wp-login.php`; Rate limiting rule
+  на Free — **одно правило, период только 10 с, счёт по IP**: `URI Path starts
+  with /account/`, `20 requests / 10 seconds`, Action Block, Duration 10 с.
+  Managed Rules (Free WAF) включить. Код приложения продолжает считать свои
+  300/1200 запросов в минуту — это второй слой, а не замена CDN.
+- **DNSSEC и DNS-политика домена** — настройки регистратора/Cloudflare, не код.
+  - DNSSEC: Cloudflare → DNS → Settings → **Enable DNSSEC**, скопировать DS
+    record и добавить её у регистратора (Algorithm 13 = ECDSA P-256 with
+    SHA-256). Если у домена раньше уже был DNSSEC у другого провайдера —
+    сначала удалите старый DS и дождитесь окончания TTL (обычно 24–48 ч),
+    иначе валидирующие резолверы вернут SERVFAIL.
+  - CAA: **не задавайте вручную** `issue "letsencrypt.org"` вместе с
+    `issuewild ";"`. При Universal SSL Cloudflare сам добавляет CAA для своих
+    центров сертификации (Google Trust Services, Let's Encrypt, SSL.com,
+    Sectigo); жёсткая одиночная запись может заблокировать выдачу сертификата.
+    CAA вручную имеет смысл только при использовании собственного сертификата
+    другого CA.
+  - SPF / DKIM / DMARC: Cloudflare → Email → DMARC Management → View records.
+    SPF `v=spf1 -all`, если домен вообще не отправляет почту; DKIM — значения,
+    выданные реальным почтовым провайдером; DMARC начинать с `p=none`, а через
+    1–2 недели после разбора отчётов перейти на `p=reject` с `rua=mailto:...`.
 - **mTLS между сервисами** — код уже умеет (`MTLS_REQUIRED`), но требует
   внутреннего CA, выдачи клиентских сертификатов и прокси, который сам
   проверяет сертификат и перезаписывает заголовки `X-Client-Verify` /
