@@ -226,6 +226,11 @@ def api_slots(request):
 def contacts(request):
     form = ContactForm(request.POST or None)
     if request.method == "POST":
+        from core.bans import honeypot_hit
+        from core.middleware import banned_response
+
+        if honeypot_hit(request):
+            return banned_response()
         if not _rate_ok("contact", request, settings.RATE_LIMIT_CONTACT, 900):
             audit("contact_rate_limited", ip=client_ip(request))
             messages.error(request, "Слишком много сообщений. Попробуйте через 15 минут.")

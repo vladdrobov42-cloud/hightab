@@ -15,6 +15,10 @@ class EmailBackend(ModelBackend):
             # run a dummy hash so timing does not reveal whether the account exists
             User().set_password(password)
             return None
+        # A security ban is checked before anything else — no second factor,
+        # recovery code or password reset may walk around it.
+        if getattr(user, "is_banned", False):
+            return None
         if user.is_locked:
             return None
         if user.check_password(password):
@@ -27,6 +31,7 @@ class EmailBackend(ModelBackend):
     def get_user(self, user_id):
         User = get_user_model()
         try:
-            return User.objects.get(pk=user_id)
+            user = User.objects.get(pk=user_id)
         except User.DoesNotExist:
             return None
+        return None if getattr(user, "is_banned", False) else user

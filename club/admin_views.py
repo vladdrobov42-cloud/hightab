@@ -417,6 +417,37 @@ def export_bookings(request):
 
 @staff_member_required
 @require_GET
+def bans(request):
+    """Живой список банов: кто, за что и когда снят."""
+    if resp := _require(request, "view_security"):
+        return resp
+    from core.models import SecurityBan
+
+    return render(request, "admin/hightab/bans.html", {
+        **admin_context(request),
+        "title": "Баны",
+        "bans": SecurityBan.objects.all()[:200],
+    })
+
+
+@require_POST
+def unban(request, pk):
+    """Снять бан вручную. Только владелец, только POST, с CSRF и аудитом."""
+    if resp := _require(request, "view_security"):
+        return resp
+    from core.bans import unban as lift_ban
+    from core.models import SecurityBan
+
+    row = get_object_or_404(SecurityBan, pk=pk)
+    lift_ban(row, actor=request.user.nickname or str(request.user.pk))
+    AuditLog.objects.create(
+        event="security_unban_manual",
+        actor=(request.user.nickname or "")[:120],
+        details=f"{row.scope}:{row.label}",
+    )
+    return redirect("ht_admin:bans")
+
+
 def security_center(request):
     if resp := _require(request, "view_security"):
         return resp
@@ -424,6 +455,7 @@ def security_center(request):
     from django.conf import settings
 
     from accounts.models import DeviceSession
+    from core.models import SecurityBan
 
     now = timezone.now()
     staff = request.user.__class__.objects.filter(is_staff=True)
@@ -443,6 +475,16 @@ def security_center(request):
         "Префикс __Host- запрещает перезапись куки с соседнего домена")
     add("WAF включён", getattr(settings, "WAF_ENABLED", False),
         "Фильтр запросов по сигнатурам OWASP CRS")
+    add("Бан при обнаружении атаки",
+        getattr(settings, "BAN_ENABLED", False) and getattr(settings, "BAN_ON_WAF", False),
+        "Любое срабатывание WAF, ловушки или сканера банит IP и аккаунт", True)
+    add("Защита от подмены IP",
+        not getattr(settings, "TRUST_PROXY_HEADERS", False)
+        or bool(getattr(settings, "TRUSTED_PROXY_CIDRS", [])),
+        "X-Forwarded-For читается справа; поддельный заголовок не обходит лимиты и баны", True)
+    add("Гейт панели активен",
+        "core.middleware.AdminGateMiddleware" in settings.MIDDLEWARE,
+        "IP-allowlist и лимиты панели реально подключены, а не просто описаны", True)
     add("Проверка утечек паролей", getattr(settings, "HIBP_ENABLED", False),
         "Have I Been Pwned, k-anonymity")
     add("Пароли: Argon2id", settings.PASSWORD_HASHERS[0].endswith("Argon2idPasswordHasher"),
@@ -506,6 +548,7 @@ def security_center(request):
         ).count(),
         "locked": request.user.__class__.objects.filter(
             locked_until__gt=now).count(),
+        "active_bans": SecurityBan.objects.filter(is_active=True).count(),
         "events": AuditLog.objects.order_by("-created_at")[:30],
         "staff": staff.order_by("-last_login")[:20],
     }
@@ -740,15 +783,19 @@ def admin_context(request) -> dict:
         ("messages", "Сообщения", "view_messages", "admin:club_contactmessage_changelist"),
         ("audit", "Аудит", "view_audit", "admin:club_auditlog_changelist"),
         ("security", "Безопасность", "view_security", "ht_admin:security"),
+        ("bans", "Баны", "view_security", "ht_admin:bans"),
     ]
 
     # Счётчики для бейджей в навигации: «сколько ждёт меня прямо сейчас».
     # Считаются одним запросом на страницу — этого достаточно, а кеш здесь
     # только добавил бы рассинхрон с реальностью.
     try:
+        from core.models import SecurityBan
+
         badges = {
             "bookings": Booking.objects.filter(status="pending").count(),
             "messages": ContactMessage.objects.filter(is_processed=False).count(),
+            "bans": SecurityBan.objects.filter(is_active=True).count(),
         }
     except Exception:  # noqa: BLE001 — панель не должна падать из-за счётчика
         badges = {}

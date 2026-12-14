@@ -1,0 +1,38 @@
+{% extends "admin/hightab/base.html" %}
+{% block sub %}IP, подсети и аккаунты, заблокированные за атаки. Снять бан может только владелец.{% endblock %}
+{% block content %}
+<div class="cards">
+  <div class="card"><div class="k">Активных банов</div><div class="v">{{ bans|length }}</div></div>
+</div>
+<div class="panel">
+  <h2>Журнал банов</h2>
+  {% if bans %}
+  <table>
+    <thead>
+      <tr><th>Тип</th><th>Адрес</th><th>Причина</th><th>Создан</th><th>Попыток</th><th></th></tr>
+    </thead>
+    <tbody>
+      {% for b in bans %}
+      <tr>
+        <td>{{ b.get_scope_display }}</td>
+        <td>{{ b.label }}</td>
+        <td>{{ b.reason|truncatechars:80 }}</td>
+        <td>{{ b.created_at|date:"d.m H:i" }}</td>
+        <td class="num">{{ b.hits }}</td>
+        <td>
+          {% if b.is_current %}
+          <form method="post" action="{% url 'ht_admin:unban' b.pk %}">
+            {% csrf_token %}
+            <button class="btn" type="submit">Снять</button>
+          </form>
+          {% else %}<span class="pill completed">снят</span>{% endif %}
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p>Заблокированных адресов нет.</p>
+  {% endif %}
+</div>
+{% endblock %}

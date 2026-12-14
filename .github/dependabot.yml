@@ -1,0 +1,18 @@
+version: 2
+updates:
+  # Known CVEs in Django / cryptography / WebAuthn are patched upstream;
+  # weekly PRs keep the pin set current alongside the pip-audit job in
+  # security.yml.  The two complement each other: pip-audit detects,
+  # Dependabot delivers the fix.
+  - package-ecosystem: "pip"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    labels: ["security", "dependencies"]
+
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    labels: ["security", "dependencies"]

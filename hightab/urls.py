@@ -22,6 +22,8 @@ panel_patterns = (
         path("booking/<int:pk>/action/", panel.booking_action, name="booking_action"),
         path("export/bookings.csv", panel.export_bookings, name="export"),
         path("security/", panel.security_center, name="security"),
+        path("bans/", panel.bans, name="bans"),
+        path("bans/<int:pk>/unban/", panel.unban, name="unban"),
     ],
     "ht_admin",
 )

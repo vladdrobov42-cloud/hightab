@@ -145,8 +145,12 @@ class RegisterForm(PasswordStrengthMixin, forms.Form):
 
     def clean_email(self):
         value = self.cleaned_data["email"].strip().lower()
+        # Don't answer "this email already has an account": that is a free
+        # account-enumeration oracle.  The visitor gets the same message for
+        # a duplicate address as for any other registration problem.
         if User.objects.email_exists(value):
-            raise ValidationError("Этот email уже зарегистрирован")
+            raise ValidationError("Не удалось создать карту гостя. "
+                                  "Проверьте данные или обратитесь в поддержку.")
         return value
 
     def clean_phone(self):

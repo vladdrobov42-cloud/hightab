@@ -93,6 +93,13 @@ PUBLIC_URL = f"https://{PUBLIC_HOST}" if PUBLIC_HOST else ""
 USE_X_FORWARDED_HOST = True
 USE_X_FORWARDED_PORT = True
 
+# Which hop may append X-Forwarded-For.  A client can forge that header, so
+# client_ip() walks from the right and ignores proxy-owned hops.  Set
+# TRUST_PROXY_HEADERS=True only when the edge is a public address that cannot
+# be listed in TRUSTED_PROXY_CIDRS.
+TRUST_PROXY_HEADERS = env_bool("TRUST_PROXY_HEADERS", False)
+TRUSTED_PROXY_CIDRS = env_list("TRUSTED_PROXY_CIDRS", "")
+
 # App ID of the reserved WorkBuddy share domain (set at deploy time)
 APP_ID = env("WB_APP_ID", "")
 
@@ -122,18 +129,28 @@ INSTALLED_APPS = [
 MIDDLEWARE = [
     # must run before CsrfViewMiddleware so the proxied origin is trusted
     "core.middleware.ProxyOriginMiddleware",
+    # Ban gate, hostile-path trap and flood control run before anything costly.
+    "core.middleware.BanGateMiddleware",
+    "core.middleware.HostGuardMiddleware",
+    "core.middleware.MTLSGateMiddleware",
     # WAF / request sanitising runs as early as possible
     "core.middleware.WAFMiddleware",
     "django.middleware.security.SecurityMiddleware",
     "whitenoise.middleware.WhiteNoiseMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.common.CommonMiddleware",
-    "django.middleware.csrf.CsrfViewMiddleware",
+    # CSRF failures are attacks too — this subclass bans the caller.
+    "core.middleware.BanningCsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
     # session hardening: fingerprint binding + rotation on privilege change
     "core.middleware.SessionHardeningMiddleware",
+    # second ban check, now that request.user exists
+    "core.middleware.BannedUserGateMiddleware",
+    # Was defined for a long time but never registered: IP allowlist, panel
+    # request limits and write limits were dead code.
+    "core.middleware.AdminGateMiddleware",
     # sets the CSP nonce for this request (must run before the headers one)
     "core.middleware.CSPNonceMiddleware",
     "core.middleware.SecurityHeadersMiddleware",
@@ -391,10 +408,13 @@ SESSION_EXPIRE_AT_BROWSER_CLOSE = True
 CSRF_COOKIE_NAME = f"{_COOKIE_PREFIX}hightab_csrftoken"
 CSRF_COOKIE_PATH = "/"
 CSRF_COOKIE_DOMAIN = None
-CSRF_COOKIE_HTTPONLY = False      # the JS client needs to read it
+# The CSRF token lives in the server-side session, not in a cookie readable
+# by JavaScript.  Templates take it from {{ csrf_token }} / the <meta> tag,
+# so no client code needs a cookie — removing it also removes an XSS payoff.
+CSRF_COOKIE_HTTPONLY = True
 CSRF_COOKIE_SECURE = _COOKIE_HOST_PREFIX
 CSRF_COOKIE_SAMESITE = "Strict"
-CSRF_USE_SESSIONS = False
+CSRF_USE_SESSIONS = True
 
 # rotate the session id whenever the privilege level changes
 SESSION_SAVE_EVERY_REQUEST = False
@@ -459,7 +479,10 @@ WEBAUTHN_RP_ID = env("WEBAUTHN_RP_ID", "")
 WEBAUTHN_RP_NAME = env("WEBAUTHN_RP_NAME", "HIGHTAB")
 WEBAUTHN_ORIGIN = env("WEBAUTHN_ORIGIN", "")
 WEBAUTHN_TIMEOUT_MS = int(env("WEBAUTHN_TIMEOUT_MS", "60000") or 60000)
-WEBAUTHN_USER_VERIFICATION = env("WEBAUTHN_USER_VERIFICATION", "preferred")
+# "required" means the authenticator must confirm the human (PIN/biometrics),
+# not merely be present.  There are no passkeys in the production DB yet, so
+# tightening this now cannot invalidate an existing credential.
+WEBAUTHN_USER_VERIFICATION = env("WEBAUTHN_USER_VERIFICATION", "required")
 WEBAUTHN_RESIDENT_KEY = env("WEBAUTHN_RESIDENT_KEY", "required")
 WEBAUTHN_ATTESTATION = env("WEBAUTHN_ATTESTATION", "none")
 
@@ -494,6 +517,39 @@ RATE_LIMIT_ADMIN_LOGIN = int(env("RATE_LIMIT_ADMIN_LOGIN", "5") or 5)
 RATE_LIMIT_WINDOW = int(env("RATE_LIMIT_WINDOW", "600") or 600)
 # per-subnet limits (CIDR blocks)
 RATE_LIMIT_SUBNET = int(env("RATE_LIMIT_SUBNET", "50") or 50)
+
+# Volumetric / application-layer DoS.  These are deliberately above any
+# legitimate browsing pattern and shared by all workers (see CACHES).
+RATE_LIMIT_GLOBAL_IP = env_int("RATE_LIMIT_GLOBAL_IP", 300)
+RATE_LIMIT_GLOBAL_SUBNET = env_int("RATE_LIMIT_GLOBAL_SUBNET", 1200)
+# 40 missing pages per minute is a directory scanner, not a broken link.
+SCANNER_404_LIMIT = env_int("SCANNER_404_LIMIT", 40)
+
+# --------------------------------------------------------------------------
+# instant bans
+# --------------------------------------------------------------------------
+# Every detected attack (WAF signature, honeypot, scanner, hostile method,
+# bad Host, forged CSRF, session hijack) bans the caller immediately.
+BAN_ENABLED = env_bool("BAN_ENABLED", True)
+BAN_ON_WAF = env_bool("BAN_ON_WAF", True)
+BAN_SUBNET_ON_ATTACK = env_bool("BAN_SUBNET_ON_ATTACK", True)
+BAN_SUBNET_HOURS = env_int("BAN_SUBNET_HOURS", 24)
+# Failed logins are different: ordinary typos must not permanently lock a
+# guest out.  Escalate instead — temporary after N, permanent after M.
+AUTH_FAIL_TEMP_BAN = env_int("AUTH_FAIL_TEMP_BAN", 5)
+AUTH_FAIL_PERMANENT_BAN = env_int("AUTH_FAIL_PERMANENT_BAN", 12)
+
+# --------------------------------------------------------------------------
+# mutual TLS (optional, for deployments behind a cert-verifying proxy)
+# --------------------------------------------------------------------------
+# The proxy must overwrite these headers itself; a client-supplied copy must
+# never reach the application.  Off by default so a misconfigured proxy
+# cannot lock everybody out of the site.
+MTLS_REQUIRED = env_bool("MTLS_REQUIRED", False)
+MTLS_PROTECTED_PREFIXES = env_list("MTLS_PROTECTED_PREFIXES", "")
+MTLS_VERIFY_HEADER = env("MTLS_VERIFY_HEADER", "HTTP_X_CLIENT_VERIFY")
+MTLS_FINGERPRINT_HEADER = env("MTLS_FINGERPRINT_HEADER", "HTTP_X_CLIENT_CERT_FINGERPRINT")
+MTLS_ALLOWED_FINGERPRINTS = env_list("MTLS_ALLOWED_FINGERPRINTS", "")
 
 # --------------------------------------------------------------------------
 # outbound request guard (SSRF)
@@ -566,13 +622,20 @@ MESSAGE_STORAGE = "django.contrib.messages.storage.session.SessionStorage"
 # enforced by the keyed blind index (``email_index``, unique=True) so the
 # address itself is never stored in the clear. Lookups always go through
 # UserManager.get_by_email(), which hashes the input with the same HMAC.
-SILENCED_SYSTEM_CHECKS = ["auth.W004"]
+# auth.W004: see the note above (blind index).
+# security.W003: Django looks for the literal string
+# "django.middleware.csrf.CsrfViewMiddleware".  We use
+# core.middleware.BanningCsrfViewMiddleware, which subclasses it and adds an
+# instant ban on rejection — coverage is strictly stronger, not weaker.
+SILENCED_SYSTEM_CHECKS = ["auth.W004", "security.W003"]
 
 # --------------------------------------------------------------------------
 # security headers / transport
 # --------------------------------------------------------------------------
 SECURE_CONTENT_TYPE_NOSNIFF = True
-SECURE_REFERRER_POLICY = "strict-origin-when-cross-origin"
+# No analytics or third-party integrations need the URL; sending no Referer
+# at all also stops internal paths leaking to linked external sites.
+SECURE_REFERRER_POLICY = "no-referrer"
 SECURE_BROWSER_XSS_FILTER = True
 X_FRAME_OPTIONS = "DENY"
 # Behind the hosting proxy TLS is already terminated, so a hard redirect would

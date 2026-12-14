@@ -37,10 +37,15 @@ services:
         value: "True"
       - key: SECURE_PROXY_SSL_HEADER
         value: "HTTP_X_FORWARDED_PROTO,https"
-      # Разрешаем любой Host: конкретный адрес Render выдаёт только после
-      # первого деплоя, а PUBLIC_HOST ниже всё равно задаёт канонический.
+      # Host header — часть входа в приложение. "^" здесь был бы подарком
+      # для host-header injection, поэтому пускаем только домены Render.
+      # При подключении своего домена добавь его в этот список.
       - key: ALLOWED_HOSTS
-        value: "*"
+        value: "hightab.onrender.com,.onrender.com,localhost,127.0.0.1"
+      # Edge Render добавляет адрес клиента в X-Forwarded-For; application
+      # читает его справа, поэтому подделка первого элемента не работает.
+      - key: TRUST_PROXY_HEADERS
+        value: "True"
 
       # ---- публичный адрес (WebAuthn + CSRF) ----
       # Впиши имя сервиса + .onrender.com. Если Render выдаст другой адрес —
@@ -88,11 +93,31 @@ services:
         value: "True"
       - key: HIBP_FAIL_OPEN
         value: "True"
-      # Поставь True, когда настроишь TOTP в кабинете — панель без кода
-      # станет недоступна.
+      # У владельца уже подтверждён TOTP (проверено в боевой БД), поэтому
+      # второй фактор включается жёстко: без кода в панель не пускает.
       - key: ADMIN_REQUIRE_TOTP
-        value: "False"
+        value: "True"
       - key: MFA_REQUIRED_FOR_STAFF
+        value: "True"
+
+      # ---- мгновенный бан и защита от перегрузки ----
+      - key: BAN_ENABLED
+        value: "True"
+      - key: BAN_ON_WAF
+        value: "True"
+      - key: BAN_SUBNET_ON_ATTACK
+        value: "True"
+      - key: BAN_SUBNET_HOURS
+        value: "24"
+      - key: RATE_LIMIT_GLOBAL_IP
+        value: "300"
+      - key: RATE_LIMIT_GLOBAL_SUBNET
+        value: "1200"
+      - key: SCANNER_404_LIMIT
+        value: "40"
+      # mTLS включается только после настройки проверяющего сертификаты
+      # прокси и выдачи клиентских сертификатов владельцу панели.
+      - key: MTLS_REQUIRED
         value: "False"
 
       # ---- контакты ----
@@ -100,3 +125,6 @@ services:
         value: "+375256600092"
       - key: SUPPORT_EMAIL
         value: "vladdrobov42@gmail.com"
+      # RFC 9116: /.well-known/security.txt без заглушки example.com
+      - key: SECURITY_CONTACT
+        sync: false

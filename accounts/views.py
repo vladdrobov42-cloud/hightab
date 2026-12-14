@@ -18,7 +18,7 @@ from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth import login, logout
 from django.contrib.auth.decorators import login_required
-from django.http import HttpResponseRedirect
+from django.http import HttpResponseForbidden, HttpResponseRedirect
 from django.shortcuts import redirect, render
 from django.urls import reverse
 from django.utils import timezone
@@ -63,10 +63,19 @@ def register_view(request):
 
     form = RegisterForm(request.POST or None)
     if request.method == "POST":
+        from core.bans import honeypot_hit
+        from core.middleware import banned_response
+
+        if honeypot_hit(request):
+            return banned_response()
         limit = int(getattr(settings, "RATE_LIMIT_REGISTER", 5))
         if not rate_limit(_rate_key("reg", request), limit, 3600):
             messages.error(request, "Слишком много попыток регистрации. Попробуйте позже.")
             _audit("register_rate_limited", request)
+            from core.bans import ban_request
+
+            ban_request(request, "REG-FLOOD", "Registration flood",
+                        permanent=False, subnet=False)
             return render(request, "accounts/register.html",
                           {"form": form, "mode": "register"}, status=429)
         if form.is_valid():
@@ -95,6 +104,10 @@ def login_view(request):
         if not rate_limit(_rate_key("login", request), limit, 600):
             messages.error(request, "Слишком много попыток входа. Подождите 10 минут.")
             _audit("login_rate_limited", request, details=request.POST.get("email", "")[:60])
+            from core.bans import ban_request
+
+            ban_request(request, "LOGIN-FLOOD", "Login flood",
+                        permanent=False, subnet=False)
             return render(request, "accounts/register.html",
                           {"form": form, "mode": "login"}, status=429)
 
@@ -130,11 +143,21 @@ def login_view(request):
                 messages.success(request, f"С возвращением, {user.nickname}.")
                 return HttpResponseRedirect(_safe_next(request))
             _audit("login_failed", request, details=form.cleaned_data["email"][:60])
+            from core.bans import register_failure
+            from core.middleware import banned_response
+
+            if register_failure(
+                request, "guest-login",
+                getattr(settings, "AUTH_FAIL_TEMP_BAN", 5),
+                getattr(settings, "AUTH_FAIL_PERMANENT_BAN", 12),
+                "Guest login brute force",
+            ):
+                return banned_response()
             messages.error(request, "Неверный email или пароль, либо аккаунт временно заблокирован.")
     return render(request, "accounts/register.html", {"form": form, "mode": "login"})
 
 
-@require_http_methods(["POST", "GET"])
+@require_http_methods(["POST"])
 def logout_view(request):
     if request.user.is_authenticated:
         _audit("logout", request, actor=request.user.nickname)
@@ -204,6 +227,10 @@ def admin_login_view(request):
         limit = int(getattr(settings, "RATE_LIMIT_ADMIN_LOGIN", 5))
         if not rate_limit(_rate_key("admin-login", request), limit, 900):
             _audit("admin_login_rate_limited", request, details=ip)
+            from core.bans import ban_request
+
+            ban_request(request, "ADMIN-LOGIN-FLOOD", "Admin login flood",
+                        permanent=False, subnet=False)
             messages.error(request, "Слишком много попыток. Вход заблокирован на 15 минут.")
             return render(request, "accounts/admin_login.html", {"form": form}, status=429)
 
@@ -217,6 +244,12 @@ def admin_login_view(request):
         if user is None:
             if form.is_valid():
                 _audit("admin_login_failed", request, details=email[:60])
+            from core.bans import register_failure
+            from core.middleware import banned_response
+
+            if register_failure(request, "admin-login", 3, 6,
+                                "Admin login brute force"):
+                return banned_response()
             messages.error(request, "Доступ запрещён.")
         elif not user.is_staff or not user.is_active:
             _audit("admin_login_denied_not_staff", request, details=email[:60])
@@ -227,12 +260,9 @@ def admin_login_view(request):
             totp = getattr(user, "totp", None)
             if needs_totp and totp and totp.confirmed:
                 second_factor = request.POST.get("totp", "").strip()
-                ok, counter = mfa.verify_totp(
-                    totp.secret, second_factor, totp.last_used_counter)
-                if ok:
-                    totp.last_used_counter = counter
-                    totp.last_used_at = timezone.now()
-                    totp.save(update_fields=["last_used_counter", "last_used_at"])
+                # Atomic verify + replay-counter update (row lock).
+                if mfa.confirm_totp(user, second_factor):
+                    pass
                 elif mfa.consume_recovery_code(user, second_factor):
                     # Запасной путь: staff не пускают в обычный кабинет, поэтому
                     # коды восстановления должны работать именно здесь — иначе
@@ -240,6 +270,12 @@ def admin_login_view(request):
                     _audit("admin_recovery_code_used", request, actor=user.nickname)
                 else:
                     _audit("admin_totp_failed", request, actor=user.nickname)
+                    from core.bans import register_failure
+                    from core.middleware import banned_response
+
+                    if register_failure(request, "admin-totp", 3, 6,
+                                        "Admin second-factor brute force", user=user):
+                        return banned_response()
                     messages.error(
                         request,
                         "Неверный код. Введите код из приложения или один из "

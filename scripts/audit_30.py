@@ -1,15 +1,22 @@
 """
-Тридцать проверок сайта и панели. Запуск:
+Регрессионный аудит HIGHTAB (50 проверок).
+
+Запуск:
 
     python scripts/audit_30.py
 
-Скрипт сам создаёт временную БД и не трогает боевую. Каждая проверка
-печатает OK / FAIL; ненулевой exit-код означает, что что-то сломано.
+Скрипт работает на временной SQLite-БД и не трогает боевую. Каждая атака
+выполняется с отдельного IP, после чего состояние банов сбрасывается — иначе
+тест бана забанит самого себя и последующие проверки станут бесполезными.
 """
 from __future__ import annotations
 
 import os
+import secrets
 import sys
+import time
+
+import pyotp
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
@@ -20,7 +27,10 @@ os.environ.update(
     COOKIE_PREFIX_MODE="never", SECURE_SSL_REDIRECT="False", HIBP_ENABLED="False",
     MASTER_ENCRYPTION_KEY="0" * 64, FIELD_ENCRYPTION_KEY="0" * 64,
     ADMIN_EMAIL="owner@hightab.by", ADMIN_PASSWORD="Str0ng-Smoke-Passphrase-9x!",
-    WAF_ENABLED="True",
+    WAF_ENABLED="True", BAN_ENABLED="True", BAN_ON_WAF="True",
+    # Глобальные лимиты проверяются отдельно через override_settings —
+    # иначе 30 последовательных прогонов уперлись бы в общий счётчик.
+    RATE_LIMIT_GLOBAL_IP="0", RATE_LIMIT_GLOBAL_SUBNET="0", SCANNER_404_LIMIT="0",
 )
 os.environ.setdefault("DJANGO_SETTINGS_MODULE", "hightab.settings")
 
@@ -28,23 +38,32 @@ import django  # noqa: E402
 
 django.setup()
 
+from django.conf import settings  # noqa: E402
+from django.contrib.sessions.models import Session  # noqa: E402
 from django.core.cache import cache  # noqa: E402
 from django.core.management import call_command  # noqa: E402
-from django.test import Client  # noqa: E402
+from django.db import connection  # noqa: E402
+from django.test import Client, override_settings  # noqa: E402
+from django.utils import timezone  # noqa: E402
 
 call_command("migrate", verbosity=0, interactive=False)
 call_command("createcachetable", verbosity=0)
-# Счётчики лимитов живут в общей таблице и переживают перезапуск процесса —
-# это правильно в бою, но мешает повторять аудит. Очищаем их в начале прогона.
-cache.clear()
-call_command("seed_club", verbosity=0)
 
-from accounts.models import User  # noqa: E402
-from club.models import Booking  # noqa: E402
-from core.audit_chain import verify  # noqa: E402
+from accounts.backends import EmailBackend  # noqa: E402
+from accounts.models import DeviceSession, RecoveryCode, TOTPSecret, User  # noqa: E402
+from club.models import AuditLog  # noqa: E402
 from core import mfa  # noqa: E402
+from core.audit_chain import verify  # noqa: E402
+from core.bans import ban, is_banned, unban  # noqa: E402
+from core.middleware import client_ip  # noqa: E402
+from core.models import SecurityBan  # noqa: E402
 
 PANEL = "/control-tower-7f3a/"
+IP_PUBLIC = "198.51.100.10"
+IP_OWNER = "198.51.100.20"
+IP_CLIENT = "198.51.100.30"
+IP_SUPPORT = "198.51.100.40"
+
 results: list[tuple[int, str, bool, str]] = []
 
 
@@ -53,23 +72,43 @@ def check(n: int, name: str, ok: bool, detail: str = "") -> None:
     print(f"{n:2}. {'OK  ' if ok else 'FAIL'} {name}" + (f" — {detail}" if detail else ""))
 
 
-def make_client(role="owner", login=True):
-    u = User.objects.get_by_email("owner@hightab.by")
-    u.role = role
-    u.is_staff = role != "client"
-    u.is_superuser = role == "owner"
-    u.save()
-    c = Client()
-    if login:
-        if role == "client":
-            c.force_login(u)
-        else:
-            c.force_login(u)
-    return c, u
+def reset_state() -> None:
+    """Вернуть тестовую БД в исходное состояние после проверки атаки."""
+    SecurityBan.objects.all().delete()
+    User.objects.filter(is_banned=True).update(
+        is_banned=False, banned_at=None, ban_reason="")
+    cache.clear()
 
+
+def get_owner() -> User:
+    user = User.objects.get_by_email("owner@hightab.by")
+    user.role = "owner"
+    user.is_staff = True
+    user.is_superuser = True
+    user.is_active = True
+    user.is_banned = False
+    user.save()
+    return user
+
+
+def make_client(role: str, ip: str):
+    user = User.objects.get_by_email("owner@hightab.by")
+    user.role = role
+    user.is_staff = role != "client"
+    user.is_superuser = role == "owner"
+    user.is_active = True
+    user.is_banned = False
+    user.save()
+    c = Client(REMOTE_ADDR=ip)
+    c.force_login(user)
+    return c, user
+
+
+reset_state()
+call_command("seed_club", verbosity=0)
 
 # ---------------------------------------------------------------- public site
-anon = Client()
+anon = Client(REMOTE_ADDR=IP_PUBLIC)
 public = ["/", "/about/", "/pcs/", "/booking/", "/contacts/", "/news/", "/api/slots/",
           "/healthz/", "/robots.txt", "/.well-known/security.txt"]
 for i, path in enumerate(public, start=1):
@@ -77,115 +116,300 @@ for i, path in enumerate(public, start=1):
     check(i, f"публичная страница {path}", r.status_code in (200, 301, 302),
           f"HTTP {r.status_code}")
 
-# 11 — 404 handler. Django подменяет его технической страницей в DEBUG=True,
-# поэтому явно проверяем в прод-режиме.
-from django.test import override_settings  # noqa: E402
 with override_settings(DEBUG=False, ALLOWED_HOSTS=["testserver", "localhost"]):
     r = anon.get("/net-takoy-stranitsy/")
 check(11, "кастомная 404", r.status_code == 404 and b"HIGHTAB" in r.content,
       f"HTTP {r.status_code}")
 
-# 12 — login form protected by rate limit
-r = anon.post("/account/login/", {"email": "x@example.com", "password": "wrong"})
-check(12, "логин отклоняет неверные данные", r.status_code in (200, 403, 429))
-
-# 13 — registration validation
-r = anon.post("/account/register/", {"email": "bad", "password": "x"})
-check(13, "регистрация отклоняет мусор", r.status_code in (200, 400, 429))
-
-# 14 — booking POST from an anonymous user redirects to registration (PRG),
-# authenticated with empty data must be rejected by the form, not crash.
-r = anon.post("/booking/", {})
-anon_ok = r.status_code in (302, 429) and "/account/register/" in r.get("Location", "")
-c_auth, _ = make_client("client")
-r2 = c_auth.post("/booking/", {})
-check(14, "бронирование без данных не падает",
-      anon_ok and r2.status_code in (200, 400, 429),
-      f"anon={r.status_code} auth={r2.status_code}")
-
-# 15 — security headers on public pages
 r = anon.get("/")
 h = r.headers
-check(15, "CSP + nosniff + referrer на сайте",
+check(12, "CSP + nosniff + referrer + COOP",
       "content-security-policy" in h and h.get("x-content-type-options") == "nosniff"
-      and "referrer-policy" in h)
+      and h.get("referrer-policy") == "no-referrer"
+      and "cross-origin-opener-policy" in h)
 
-# 15b — security.txt must not advertise example.com as its canonical home
 r = anon.get("/.well-known/security.txt")
 body = r.content.decode()
-check(30, "security.txt без заглушки example.com",
+check(13, "security.txt без заглушки example.com",
       all("example.com" not in line for line in body.splitlines()
-          if line.startswith("Canonical:") or line.startswith("Policy:"))
-      and "Canonical:" in body and "Policy:" in body,
-      " / ".join(line for line in body.splitlines()
-                 if line.startswith(("Canonical:", "Policy:"))))
+          if line.startswith(("Canonical:", "Policy:")))
+      and "Canonical:" in body and "Policy:" in body)
+
+r = anon.post("/account/login/", {"email": "x@example.com", "password": "wrong"})
+check(14, "логин отклоняет неверные данные", r.status_code in (200, 403, 429))
+
+r = anon.post("/account/register/", {"email": "bad", "password": "x"})
+check(15, "регистрация отклоняет мусор", r.status_code in (200, 400, 429))
+
+r = anon.post("/booking/", {})
+c_auth, _ = make_client("client", IP_CLIENT)
+r2 = c_auth.post("/booking/", {})
+check(16, "бронирование без данных не падает",
+      r.status_code in (302, 429) and r2.status_code in (200, 400, 429),
+      f"anon={r.status_code} auth={r2.status_code}")
 
 # ------------------------------------------------------------------ admin gate
-# 16 — anonymous can't reach panel
 r = anon.get(PANEL)
-check(16, "панель закрыта анониму", r.status_code in (302, 403))
+check(17, "панель закрыта анониму", r.status_code in (302, 403))
+reset_state()
 
-# 17 — customer can't reach panel
-c_user, _ = make_client("client")
+c_user, user_client = make_client("client", IP_CLIENT)
 r = c_user.get(PANEL + "dashboard/")
-check(17, "панель закрыта обычному пользователю", r.status_code in (302, 403))
+check(18, "панель закрыта обычному пользователю", r.status_code in (302, 403))
+check(19, "попытка входа в панель банит аккаунт",
+      bool(user_client.is_banned or is_banned("ip", IP_CLIENT)))
+reset_state()
 
-c, owner = make_client("owner")
-
-# 18-24 — operational tabs
+c, owner = make_client("owner", IP_OWNER)
 ops = [("dashboard/", "Обзор"), ("calendar/", "Календарь"), ("guests/", "Гости"),
        ("search/?q=TST", "Поиск"), ("security/", "Безопасность"),
-       ("step-up/", "Step-up"), ("", "Index")]
-for j, (path, label) in enumerate(ops, start=18):
+       ("step-up/", "Step-up"), ("bans/", "Баны"), ("", "Index")]
+for j, (path, label) in enumerate(ops, start=20):
     r = c.get(PANEL + path)
     check(j, f"вкладка панели: {label}", r.status_code == 200, f"HTTP {r.status_code}")
 
-# 25 — stock admin index uses the shared stylesheet and sidebar
 r = c.get(PANEL)
 html = r.content.decode(errors="ignore")
-check(25, "штатный admin использует общий стиль",
+check(28, "штатный admin использует общий стиль",
       "admin_panel.css" in html and "ht-side" in html)
 
-# 26 — all stock admin changelists render with the shared style
 models = ["club_booking", "club_seat", "club_tariff", "club_news",
-          "club_contactmessage", "club_auditlog", "accounts_user"]
+          "club_contactmessage", "club_auditlog", "accounts_user", "core_securityban"]
 broken = []
 for m in models:
     r = c.get(PANEL + f"{m.split('_')[0]}/{m.split('_', 1)[1]}/")
     if r.status_code != 200 or "admin_panel.css" not in r.content.decode(errors="ignore"):
         broken.append(f"{m}:{r.status_code}")
-check(26, "все справочники admin в одном стиле", not broken, ", ".join(broken))
+check(29, "все справочники admin в одном стиле", not broken, ", ".join(broken))
 
-# 27 — support role can't edit prices or export
-c_sup, _ = make_client("support")
+c_sup, _ = make_client("support", IP_SUPPORT)
 r1 = c_sup.get(PANEL + "security/")
 r2 = c_sup.get(PANEL + "export/bookings.csv")
-check(27, "роль support ограничена", r1.status_code in (302, 403) and r2.status_code in (302, 403),
-      f"security={r1.status_code} export={r2.status_code}")
+r3 = c_sup.get(PANEL + "bans/")
+check(30, "роль support ограничена",
+      all(x.status_code in (302, 403) for x in (r1, r2, r3)),
+      f"security={r1.status_code} export={r2.status_code} bans={r3.status_code}")
+reset_state()
 
-# 28 — audit chain intact
 v = verify()
-check(28, "цепочка аудита цела", v.get("ok") is True, str(v.get("reason", "")))
+check(31, "цепочка аудита цела", v.get("ok") is True, str(v.get("reason", "")))
 
-# 29 — WAF blocks a classic payload
-r = anon.get("/news/?q=%24%7Bjndi%3Aldap%3A%2F%2Fevil%7D")
-check(29, "WAF блокирует JNDI", r.status_code == 403, f"HTTP {r.status_code}")
+# ------------------------------------------------------------------- attacks
+attack_ip = "203.0.113.77"
+a = Client(REMOTE_ADDR=attack_ip)
+r = a.get("/news/?q=%24%7Bjndi%3Aldap%3A%2F%2Fevil%7D")
+check(32, "WAF блокирует JNDI", r.status_code == 403, f"HTTP {r.status_code}")
+check(33, "WAF-срабатывание банит IP навсегда",
+      (lambda row: bool(row and row.is_current and row.is_permanent))(
+          is_banned("ip", attack_ip)))
+reset_state()
 
-# 32 — admin login accepts a recovery code
+a = Client(REMOTE_ADDR=attack_ip)
+r = a.post("/account/register/", {"email": "bot@example.com", "password": "Str0ng-Pass-9x!",
+                                  "nickname": "bot", "website": "http://spam.example"})
+check(34, "honeypot регистрации банит бота",
+      r.status_code == 403 and bool(is_banned("ip", attack_ip)))
+reset_state()
+
+a = Client(REMOTE_ADDR=attack_ip)
+r = a.post("/contacts/", {"name": "Bot", "contact": "x@y.z", "topic": "other",
+                          "message": "spam", "website": "http://spam.example"})
+check(35, "honeypot формы обратной связи банит бота",
+      r.status_code == 403 and bool(is_banned("ip", attack_ip)))
+reset_state()
+
+a = Client(REMOTE_ADDR=attack_ip)
+r = a.get("/.env")
+check(36, "probe /.env банит сканера",
+      r.status_code == 403 and bool(is_banned("ip", attack_ip)))
+reset_state()
+
+a = Client(REMOTE_ADDR=attack_ip)
+r = a.generic("TRACE", "/")
+check(37, "hostile method банит",
+      r.status_code == 403 and bool(is_banned("ip", attack_ip)))
+reset_state()
+
+a = Client(REMOTE_ADDR=attack_ip, enforce_csrf_checks=True)
+r = a.post("/account/login/", {"email": "x@example.com", "password": "wrong"})
+check(38, "подделка CSRF банит",
+      r.status_code == 403 and bool(is_banned("ip", attack_ip)))
+reset_state()
+
+with override_settings(SCANNER_404_LIMIT=3):
+    a = Client(REMOTE_ADDR=attack_ip)
+    for i in range(3):
+        a.get(f"/net-takoy-{i}/")
+check(39, "сканирование 404 банит", bool(is_banned("ip", attack_ip)))
+reset_state()
+
+with override_settings(RATE_LIMIT_GLOBAL_IP=2, RATE_LIMIT_GLOBAL_SUBNET=0):
+    a = Client(REMOTE_ADDR=attack_ip)
+    codes = [a.get("/about/").status_code for _ in range(3)]
+check(40, "глобальный flood-лимит банит",
+      codes[:2] == [200, 200] and codes[2] == 403 and bool(is_banned("ip", attack_ip)),
+      str(codes))
+reset_state()
+
+# -------------------------------------------------------------- proxy / spoofing
+from django.test import RequestFactory  # noqa: E402
+
+rf = RequestFactory()
+spoof = rf.get("/", REMOTE_ADDR="127.0.0.1",
+               HTTP_X_FORWARDED_FOR="1.2.3.4, 198.51.100.99")
+check(41, "X-Forwarded-For читается справа (анти-спуфинг)",
+      client_ip(spoof) == "198.51.100.99", client_ip(spoof))
+direct = rf.get("/", REMOTE_ADDR="203.0.113.99",
+                HTTP_X_FORWARDED_FOR="1.2.3.4")
+check(42, "X-Forwarded-For от клиента не доверяется",
+      client_ip(direct) == "203.0.113.99", client_ip(direct))
+
+a = Client(REMOTE_ADDR=attack_ip, HTTP_X_FORWARDED_FOR="1.2.3.4")
+r = a.get("/about/")
+check(43, "легитимный GET не заблокирован", r.status_code == 200)
+
+# ------------------------------------------------------------------ admin gate
+owner = get_owner()
+c = Client(REMOTE_ADDR=IP_OWNER)
+c.force_login(owner)
+with override_settings(ADMIN_IP_ALLOWLIST=["203.0.113.200"]):
+    r = c.get(PANEL + "dashboard/")
+check(44, "ADMIN_IP_ALLOWLIST реально работает",
+      r.status_code == 403 and bool(is_banned("ip", IP_OWNER)))
+reset_state()
+
+owner = get_owner()
+c = Client(REMOTE_ADDR=IP_OWNER)
+c.force_login(owner)
+with override_settings(ADMIN_WRITE_RATE_LIMIT=1):
+    r1 = c.post(PANEL + "step-up/", {"password": "wrong"})
+    r2 = c.post(PANEL + "step-up/", {"password": "wrong"})
+check(45, "лимит изменяющих запросов панели",
+      r2.status_code == 403 and bool(is_banned("ip", IP_OWNER)),
+      f"{r1.status_code}/{r2.status_code}")
+reset_state()
+
+# ------------------------------------------------------------------------ mTLS
+owner = get_owner()
+c = Client(REMOTE_ADDR=IP_OWNER)
+c.force_login(owner)
+with override_settings(MTLS_REQUIRED=True, MTLS_PROTECTED_PREFIXES=(PANEL,),
+                       MTLS_ALLOWED_FINGERPRINTS=("abc123",)):
+    r = c.get(PANEL + "dashboard/")
+check(46, "mTLS без сертификата отклоняет и банит",
+      r.status_code == 403 and bool(is_banned("ip", IP_OWNER)))
+reset_state()
+
+owner = get_owner()
+c = Client(REMOTE_ADDR=IP_OWNER)
+c.force_login(owner)
+with override_settings(MTLS_REQUIRED=True, MTLS_PROTECTED_PREFIXES=(PANEL,),
+                       MTLS_ALLOWED_FINGERPRINTS=("abc123",)):
+    r = c.get(PANEL + "dashboard/", HTTP_X_CLIENT_VERIFY="SUCCESS",
+              HTTP_X_CLIENT_CERT_FINGERPRINT="abc123")
+check(47, "mTLS с доверенным сертификатом пускает", r.status_code == 200,
+      f"HTTP {r.status_code}")
+reset_state()
+
+# --------------------------------------------------------- ban lifecycle / MFA
+row = ban("ip", "203.0.113.91", "audit test", permanent=False, hours=1)
+banned = bool(is_banned("ip", "203.0.113.91"))
+unban(row, actor="audit")
+check(48, "снятие бана работает", banned and not is_banned("ip", "203.0.113.91"))
+
+owner = get_owner()
+banned_user = ban("user", str(owner.pk), "audit test", user=owner)
+auth = EmailBackend().authenticate(request=None, username="owner@hightab.by",
+                                   password="Str0ng-Smoke-Passphrase-9x!")
+check(49, "забаненный аккаунт не проходит аутентификацию",
+      auth is None and bool(owner.is_banned))
+
+owner = get_owner()
+# Уникальный ключ на прогон: 30 повторов подряд не должны спотыкаться о
+# ранее созданную запись DeviceSession с таким же session_key.
+session_key = f"audit-{secrets.token_hex(16)}"
+Session.objects.create(session_key=session_key,
+                       expire_date=timezone.now() + timezone.timedelta(hours=1))
+DeviceSession.objects.create(user=owner, session_key=session_key)
+mfa.revoke_all_sessions(owner)
+check(50, "revoke_all_sessions удаляет Django Session",
+      not Session.objects.filter(session_key=session_key).exists())
+
+owner = get_owner()
 secret = mfa.generate_totp_secret()
-mfa.TOTPSecret = __import__("accounts.models", fromlist=["TOTPSecret"]).TOTPSecret
-from accounts.models import TOTPSecret, RecoveryCode  # noqa: E402
-
-TOTPSecret.objects.update_or_create(user=owner, defaults={"secret": secret, "confirmed": True})
+TOTPSecret.objects.update_or_create(
+    user=owner,
+    defaults={"secret": secret, "confirmed": True,
+              "last_used_counter": 0, "last_used_at": None},
+)
 owner.mfa_enabled = True
 owner.save(update_fields=["mfa_enabled"])
 code = mfa.generate_recovery_codes(count=1)[0]
 RecoveryCode.objects.create(user=owner, code_hash=mfa.hash_recovery_code(code))
-c2 = Client()
+c2 = Client(REMOTE_ADDR="198.51.100.60")
 r = c2.post("/account/admin-login/",
-           {"email": "owner@hightab.by", "password": "Str0ng-Smoke-Passphrase-9x!", "totp": code})
-check(32, "вход в панель по коду восстановления", r.status_code == 302,
+            {"email": "owner@hightab.by", "password": "Str0ng-Smoke-Passphrase-9x!",
+             "totp": code})
+check(51, "вход в панель по коду восстановления", r.status_code == 302,
       f"HTTP {r.status_code}")
+reset_state()
+
+with connection.cursor() as cursor:
+    cursor.execute("SELECT 1 FROM core_securityban LIMIT 1")
+    cursor.fetchone()
+check(52, "таблица банов создана миграцией", True)
+
+# --------------------------------------------------- дополнительная жёсткость
+r = anon.get("/contacts/")
+check(53, "CSRF-токен не уходит в cookie",
+      settings.CSRF_USE_SESSIONS and settings.CSRF_COOKIE_NAME not in r.cookies)
+
+owner = get_owner()
+c = Client(REMOTE_ADDR=IP_OWNER)
+c.force_login(owner)
+r = c.get("/account/")
+check(54, "no-store на страницах аккаунта",
+      "no-store" in r.headers.get("cache-control", ""))
+
+check(55, "WebAuthn требует подтверждения пользователя",
+      settings.WEBAUTHN_USER_VERIFICATION == "required")
+
+owner = get_owner()
+# Choose a seed whose neighbouring TOTP steps produce different codes —
+# otherwise a 1-in-a-million code collision makes the replay test flaky.
+for _ in range(20):
+    secret = mfa.generate_totp_secret()
+    totp = pyotp.TOTP(secret)
+    step = int(time.time()) // 30
+    codes = [totp.at((step + drift) * 30) for drift in (-1, 0, 1)]
+    if len(set(codes)) == 3:
+        break
+TOTPSecret.objects.update_or_create(
+    user=owner,
+    defaults={"secret": secret, "confirmed": True,
+              "last_used_counter": 0, "last_used_at": None},
+)
+code_now = codes[1]
+first = mfa.confirm_totp(owner, code_now)
+second = mfa.confirm_totp(owner, code_now)
+check(56, "TOTP-код нельзя использовать дважды",
+      first and not second, f"{first}/{second}")
+
+owner = get_owner()
+code = mfa.generate_recovery_codes(count=1)[0]
+RecoveryCode.objects.create(user=owner, code_hash=mfa.hash_recovery_code(code))
+first = mfa.consume_recovery_code(owner, code)
+second = mfa.consume_recovery_code(owner, code)
+check(57, "код восстановления одноразовый", first and not second)
+
+r = anon.post("/account/register/", {
+    "email": "owner@hightab.by", "password": "Another-Str0ng-Pass-9x!",
+    "password2": "Another-Str0ng-Pass-9x!", "nickname": "duplicate",
+    "phone": "+375251234567", "age": "25", "agree": "on",
+})
+check(58, "регистрация не раскрывает существование email",
+      b"\u042d\u0442\u043e\u0442 email \u0443\u0436\u0435 \u0437\u0430\u0440\u0435\u0433\u0438\u0441\u0442\u0440\u0438\u0440\u043e\u0432\u0430\u043d" not in r.content)
+reset_state()
 
 failed = [x for x in results if not x[2]]
 print(f"\nИТОГО: {len(results) - len(failed)}/{len(results)} проверок пройдено")

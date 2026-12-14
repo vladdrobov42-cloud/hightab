@@ -433,7 +433,7 @@ def mfa_challenge_view(request):
         return redirect("accounts:login")
 
     user = User.objects.filter(pk=user_id).first()
-    if not user or not user.is_active:
+    if not user or not user.is_active or getattr(user, "is_banned", False):
         request.session.pop("ht_mfa_pending", None)
         return redirect("accounts:login")
 
@@ -445,19 +445,32 @@ def mfa_challenge_view(request):
                 ok = mfa.consume_recovery_code(user, code)
                 if ok:
                     return _finish_mfa_login(request, user, "recovery")
+                if _mfa_brute_ban(request, user, "recovery"):
+                    from core.middleware import banned_response
+
+                    return banned_response()
                 messages.error(request, "Код восстановления неверен или уже использован.")
             else:
                 totp = TOTPSecret.objects.filter(user=user, confirmed=True).first()
                 if totp:
-                    ok, counter = mfa.verify_totp(totp.secret, code, totp.last_used_counter)
-                    if ok:
-                        totp.last_used_counter = counter
-                        totp.last_used_at = timezone.now()
-                        totp.save(update_fields=["last_used_counter", "last_used_at"])
+                    # Atomic verify + replay counter (row lock).
+                    if mfa.confirm_totp(user, code):
                         return _finish_mfa_login(request, user, "totp")
+                if _mfa_brute_ban(request, user, "totp"):
+                    from core.middleware import banned_response
+
+                    return banned_response()
                 messages.error(request, "Неверный код подтверждения.")
 
     return render(request, "accounts/mfa_challenge.html", {"form": form, "user": user})
+
+
+def _mfa_brute_ban(request, user, method: str) -> bool:
+    """Escalate repeated second-factor failures into a ban."""
+    from core.bans import register_failure
+
+    return register_failure(request, f"mfa-{method}", 3, 6,
+                            f"MFA {method} brute force", user=user)
 
 
 def _finish_mfa_login(request, user, method: str):

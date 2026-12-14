@@ -19,6 +19,7 @@ from collections import defaultdict, deque
 from django.conf import settings
 from django.contrib import messages
 from django.http import HttpResponseForbidden, HttpResponseRedirect
+from django.middleware.csrf import CsrfViewMiddleware
 from django.shortcuts import redirect
 from django.urls import reverse
 
@@ -71,11 +72,252 @@ def subnet_of(ip: str) -> str:
     return str(ipaddress.ip_network(f"{ip}/64", strict=False))
 
 
+def is_proxy_address(value: str) -> bool:
+    """
+    True for an address that may legitimately append to X-Forwarded-For.
+
+    Loopback/private/link-local ranges cover the usual reverse-proxy setup;
+    ``TRUSTED_PROXY_CIDRS`` adds the public egress addresses of a CDN.  An
+    attacker-controlled address is never trusted, so a forged
+    ``X-Forwarded-For: 1.2.3.4`` cannot make the rate limiter or the ban list
+    see somebody else.
+    """
+    try:
+        addr = ipaddress.ip_address(str(value))
+    except ValueError:
+        return False
+    # Do NOT use ipaddress.is_private here: Python classifies documentation
+    # ranges (198.51.100.0/24, 203.0.113.0/24) as private, so a real client
+    # from such a range would be mistaken for a proxy and skipped in XFF.
+    if addr.is_loopback or addr.is_link_local:
+        return True
+    _proxy_nets = (
+        ipaddress.ip_network("10.0.0.0/8"),
+        ipaddress.ip_network("172.16.0.0/12"),
+        ipaddress.ip_network("192.168.0.0/16"),
+        ipaddress.ip_network("fc00::/7"),
+        ipaddress.ip_network("fe80::/10"),
+    )
+    for net in _proxy_nets:
+        if addr.version == net.version and addr in net:
+            return True
+    for cidr in getattr(settings, "TRUSTED_PROXY_CIDRS", []):
+        try:
+            if addr in ipaddress.ip_network(str(cidr), strict=False):
+                return True
+        except ValueError:
+            continue
+    return False
+
+
 def client_ip(request) -> str:
-    fwd = request.META.get("HTTP_X_FORWARDED_FOR")
-    if fwd:
-        return fwd.split(",")[0].strip()
-    return request.META.get("REMOTE_ADDR", "0.0.0.0")
+    """
+    Real client address, resistant to X-Forwarded-For spoofing.
+
+    The old code took the *first* XFF element.  A client can put anything
+    there, which meant rate limits and bans could be bypassed with one header.
+    We walk from the right instead: every proxy appends the address it saw, so
+    the rightmost non-proxy hop is the one the trusted edge actually observed.
+    """
+    fwd = request.META.get("HTTP_X_FORWARDED_FOR", "")
+    remote = request.META.get("REMOTE_ADDR", "") or "0.0.0.0"
+    trust = is_proxy_address(remote) or bool(getattr(settings, "TRUST_PROXY_HEADERS", False))
+    if fwd and trust:
+        candidates = [part.strip() for part in fwd.split(",") if part.strip()]
+        for candidate in reversed(candidates):
+            if not is_proxy_address(candidate):
+                return candidate
+        if candidates:
+            return candidates[-1]
+    return remote
+
+
+def banned_response() -> HttpResponseForbidden:
+    """Uniform, information-free answer for a banned caller."""
+    return HttpResponseForbidden(
+        "Доступ заблокирован службой безопасности. "
+        "Если это ошибка — обратитесь в поддержку.",
+        content_type="text/plain; charset=utf-8",
+    )
+
+
+# ===========================================================================
+# bans, hostile reconnaissance and volumetric abuse
+# ===========================================================================
+# Paths no legitimate visitor of this site ever requests.  They are the
+# first thing a scanner tries; answering 403 is not enough — the caller is
+# banned on sight.
+_SUSPICIOUS_PATHS = (
+    "/.env", "/.git/", "/.aws/", "/.ssh/", "/.htaccess", "/.htpasswd",
+    "/wp-login.php", "/wp-admin", "/wp-content/", "/xmlrpc.php",
+    "/phpmyadmin", "/pma/", "/admin.php", "/config.php", "/shell.php",
+    "/phpinfo.php", "/server-status", "/actuator/", "/cgi-bin/",
+    "/solr/", "/jenkins/", "/.well-known/aws",
+)
+
+# Methods with no business meaning for a public site; TRACE is a classic
+# reflection primitive, the others are WebDAV probing.
+_HOSTILE_METHODS = {"TRACE", "TRACK", "CONNECT", "PROPFIND", "PROPPATCH",
+                    "MKCOL", "COPY", "MOVE", "LOCK", "UNLOCK", "SEARCH"}
+
+
+class BanGateMiddleware:
+    """
+    First line of defence: reject banned callers, ban scanners, throttle floods.
+
+    Placed before every other middleware so a banned client costs essentially
+    nothing — no session lookup, no template rendering, no database query for
+    page content.
+    """
+
+    def __init__(self, get_response):
+        self.get_response = get_response
+
+    def __call__(self, request):
+        from core.bans import ban_request, is_banned
+
+        ip = client_ip(request)
+        active = is_banned("ip", ip) or is_banned("subnet", subnet_of(ip))
+        if active:
+            active.hits += 1
+            try:
+                active.save(update_fields=["hits"])
+            except Exception:  # noqa: BLE001
+                pass
+            return banned_response()
+
+        path = request.path
+        if any(p in path for p in _SUSPICIOUS_PATHS):
+            ban_request(request, "RECON", f"Probe of {path[:80]}")
+            return banned_response()
+
+        if request.method.upper() in _HOSTILE_METHODS:
+            ban_request(request, "METHOD", f"Method {request.method[:16]}")
+            return banned_response()
+
+        if path not in ("/healthz/", "/robots.txt") and not path.startswith("/static/"):
+            per_ip = int(getattr(settings, "RATE_LIMIT_GLOBAL_IP", 300) or 0)
+            per_net = int(getattr(settings, "RATE_LIMIT_GLOBAL_SUBNET", 1200) or 0)
+            if per_ip and not rate_limit(f"flood:ip:{ip}", per_ip, 60):
+                ban_request(request, "FLOOD", f"{per_ip}+ requests/minute",
+                            permanent=False, subnet=False)
+                return banned_response()
+            if per_net and not rate_limit(f"flood:net:{subnet_of(ip)}", per_net, 60):
+                ban_request(request, "FLOOD", f"{per_net}+ requests/minute from subnet",
+                            permanent=False, subnet=True)
+                return banned_response()
+
+        response = self.get_response(request)
+
+        # Directory brute force: many 404s in a minute is reconnaissance even
+        # when none of the paths matches a known signature.
+        scanner_limit = int(getattr(settings, "SCANNER_404_LIMIT", 40) or 0)
+        if scanner_limit and response.status_code == 404 and not path.startswith("/static/"):
+            from django.core.cache import cache
+
+            from core.ratelimit import PREFIX
+
+            key = f"{PREFIX}scan404:{ip}"
+            try:
+                count = cache.incr(key)
+            except ValueError:
+                cache.set(key, 1, 60)
+                count = 1
+            except Exception:  # noqa: BLE001
+                count = 0
+            if count and count >= scanner_limit:
+                ban_request(request, "SCANNER", f"{count} missing paths in a minute")
+        return response
+
+
+class HostGuardMiddleware:
+    """A Host header that is not in ALLOWED_HOSTS is an attack, not a typo."""
+
+    def __init__(self, get_response):
+        self.get_response = get_response
+
+    def __call__(self, request):
+        from django.core.exceptions import DisallowedHost
+
+        try:
+            request.get_host()
+        except DisallowedHost:
+            from core.bans import ban_request
+
+            ban_request(request, "HOST", "Disallowed Host header")
+            return banned_response()
+        return self.get_response(request)
+
+
+class BannedUserGateMiddleware:
+    """Second ban check, after authentication has populated ``request.user``."""
+
+    def __init__(self, get_response):
+        self.get_response = get_response
+
+    def __call__(self, request):
+        user = getattr(request, "user", None)
+        if user is not None and getattr(user, "is_authenticated", False):
+            from core.bans import is_banned
+
+            if getattr(user, "is_banned", False) or is_banned("user", str(user.pk)):
+                try:
+                    from core.mfa import revoke_all_sessions
+
+                    revoke_all_sessions(user)
+                    request.session.flush()
+                except Exception:  # noqa: BLE001
+                    logger.exception("could not flush banned session")
+                return banned_response()
+        return self.get_response(request)
+
+
+class MTLSGateMiddleware:
+    """
+    Optional client-certificate enforcement, for deployments behind a proxy
+    that performs the TLS handshake and forwards the verification result.
+
+    The proxy must strip any client-supplied verification headers before
+    setting its own.  Disabled by default: enabling it without a configured
+    proxy would lock everybody out.
+    """
+
+    def __init__(self, get_response):
+        self.get_response = get_response
+
+    def __call__(self, request):
+        if not getattr(settings, "MTLS_REQUIRED", False):
+            return self.get_response(request)
+        prefixes = tuple(getattr(settings, "MTLS_PROTECTED_PREFIXES", ()) or ())
+        if prefixes and not request.path.startswith(prefixes):
+            return self.get_response(request)
+
+        verify = request.META.get(getattr(settings, "MTLS_VERIFY_HEADER",
+                                          "HTTP_X_CLIENT_VERIFY"), "")
+        fingerprint = request.META.get(getattr(settings, "MTLS_FINGERPRINT_HEADER",
+                                               "HTTP_X_CLIENT_CERT_FINGERPRINT"), "")
+        allowed = tuple(getattr(settings, "MTLS_ALLOWED_FINGERPRINTS", ()) or ())
+        if verify.upper() != "SUCCESS" or (allowed and fingerprint not in allowed):
+            from core.bans import ban_request
+
+            ban_request(request, "MTLS", "Client certificate missing or untrusted")
+            return banned_response()
+        return self.get_response(request)
+
+
+class BanningCsrfViewMiddleware(CsrfViewMiddleware):
+    """A forged or replayed CSRF token is a deliberate act — ban the caller."""
+
+    # Django 5.x names the hook ``_reject`` (there is no public ``reject``).
+    # Overriding the wrong name silently disabled the ban.
+    def _reject(self, request, reason):
+        try:
+            from core.bans import ban_request
+
+            ban_request(request, "CSRF", f"CSRF failure: {reason}")
+        except Exception:  # noqa: BLE001
+            logger.exception("ban after CSRF failure failed")
+        return super()._reject(request, reason)
 
 
 # ===========================================================================
@@ -212,7 +454,7 @@ class WAFMiddleware:
         # 3. oversized URL
         raw_uri = request.META.get("RAW_URI", "") or request.get_full_path()
         if len(raw_uri) > self.max_url:
-            return self._block(request, "944100", "Request URI too long")
+            return self._block(request, "920210", "Request URI too long")
 
         # 4. oversized body
         try:
@@ -220,7 +462,7 @@ class WAFMiddleware:
         except (TypeError, ValueError):
             content_length = 0
         if content_length > self.max_body:
-            return self._block(request, "944100", "Request body too large")
+            return self._block(request, "920420", "Request body too large")
 
         # 5. pattern matching on path + query.
         # A payload can arrive raw (``?q=<script>``) or percent-encoded
@@ -293,10 +535,22 @@ class WAFMiddleware:
             )
         except Exception:  # noqa: BLE001 - never fail the request because of logging
             pass
-        return HttpResponseForbidden(
-            "Запрос отклонён службой безопасности.",
-            content_type="text/plain; charset=utf-8",
-        )
+
+        # A detected attack is not a one-off 403: the caller is banned at once,
+        # on the IP, its network prefix and (if logged in) the account.
+        try:
+            from core.bans import ban_request
+
+            ban_request(
+                request,
+                rule_id,
+                reason,
+                user=getattr(request, "user", None),
+                permanent=bool(getattr(settings, "BAN_ON_WAF", True)),
+            )
+        except Exception:  # noqa: BLE001
+            logger.exception("ban after WAF block failed")
+        return banned_response()
 
 
 # ===========================================================================
@@ -355,10 +609,25 @@ class SecurityHeadersMiddleware:
         response = self.get_response(request)
         nonce = getattr(request, "csp_nonce", "")
 
+        # Browser/shared-cache no-store for anything tied to a session or to
+        # authentication.  Without it an operator's logout can still leave
+        # the previous page recoverable from the browser history/disk cache.
+        prefix = f"/{getattr(settings, 'ADMIN_URL_PREFIX', 'control-tower-7f3a').strip('/')}/"
+        user = getattr(request, "user", None)
+        sensitive = (
+            request.path.startswith(prefix)
+            or request.path.startswith("/account/")
+            or bool(user is not None and getattr(user, "is_authenticated", False))
+        )
+        if sensitive:
+            response["Cache-Control"] = "no-store, no-cache, must-revalidate, private"
+            response["Pragma"] = "no-cache"
+
         response["Content-Security-Policy"] = _build_csp(nonce)
         response["X-Content-Type-Options"] = "nosniff"
         response["X-Frame-Options"] = "DENY"
-        response["Referrer-Policy"] = "strict-origin-when-cross-origin"
+        response["Referrer-Policy"] = getattr(
+            settings, "SECURE_REFERRER_POLICY", "no-referrer")
         response["Permissions-Policy"] = getattr(settings, "PERMISSIONS_POLICY", "geolocation=()")
         response["Cross-Origin-Opener-Policy"] = getattr(
             settings, "CROSS_ORIGIN_OPENER_POLICY", "same-origin")
@@ -439,6 +708,14 @@ class SessionHardeningMiddleware:
                 if not _fingerprint_matches(stored, fingerprint):
                     logger.warning("session fingerprint mismatch — terminating")
                     _audit(request, "session_fingerprint_mismatch", actor=user.email)
+                    try:
+                        from core.bans import ban_request
+
+                        ban_request(request, "SESSION-HIJACK",
+                                    "Session used from a different device",
+                                    user=user, permanent=True, subnet=False)
+                    except Exception:  # noqa: BLE001
+                        logger.exception("ban after session hijack failed")
                     session.flush()
                     messages.error(request, "Сессия завершена: устройство изменилось.")
                     return redirect("club:home")
@@ -640,21 +917,29 @@ class AdminGateMiddleware:
         admin_prefix = f"/{getattr(settings, 'ADMIN_URL_PREFIX', 'control-tower-7f3a').strip('/')}/"
         if path.startswith(admin_prefix):
             ip = client_ip(request)
+            from core.bans import ban_request
+
             if not rate_limit(f"admin:{ip}", 30, 60):
                 logger.warning("admin rate-limit hit ip=%s", ip)
-                return HttpResponseForbidden("Слишком много запросов")
+                ban_request(request, "ADMIN-FLOOD", "Admin panel flood",
+                            permanent=False, subnet=False)
+                return banned_response()
 
             allow = getattr(settings, "ADMIN_IP_ALLOWLIST", [])
             if allow and ip not in allow:
                 logger.warning("admin ip blocked ip=%s path=%s", ip, path)
-                return HttpResponseForbidden("Доступ запрещён")
+                ban_request(request, "ADMIN-IP", "Admin panel from a foreign IP",
+                            permanent=False, subnet=False)
+                return banned_response()
 
             if not request.user.is_authenticated:
                 messages.info(request, "Требуется вход администратора")
                 return redirect(f"{reverse('accounts:admin_login')}?next={path}")
             if not request.user.is_staff:
                 logger.warning("admin access denied user=%s ip=%s", request.user.pk, ip)
-                return HttpResponseForbidden("Доступ только для администраторов")
+                ban_request(request, "ADMIN-ROLE", "Non-staff access to admin panel",
+                            user=request.user, permanent=True, subnet=False)
+                return banned_response()
 
             # Мутирующие запросы считаем отдельно: листать список — дешево,
             # а массовое удаление или выгрузка всей базы — нет.
@@ -673,7 +958,8 @@ class AdminGateMiddleware:
                         )
                     except Exception:  # noqa: BLE001
                         pass
-                    return HttpResponseForbidden(
-                        "Слишком много изменений подряд. Подождите минуту."
-                    )
+                    ban_request(request, "ADMIN-WRITE",
+                                f"More than {limit} writes/minute",
+                                user=request.user, permanent=False, subnet=False)
+                    return banned_response()
         return self.get_response(request)

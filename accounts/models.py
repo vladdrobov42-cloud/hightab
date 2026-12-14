@@ -57,6 +57,11 @@ class User(AbstractBaseUser, PermissionsMixin):
     failed_logins = models.PositiveSmallIntegerField("Неудачных попыток", default=0)
     locked_until = models.DateTimeField("Заблокирован до", null=True, blank=True)
     last_login_ip = models.GenericIPAddressField("Последний IP", null=True, blank=True)
+    # Separate from ``is_active``: a security ban is an incident artifact, not
+    # a routine deactivation.  Only the security center / admin can lift it.
+    is_banned = models.BooleanField("Забанен", default=False, db_index=True)
+    banned_at = models.DateTimeField("Забанен когда", null=True, blank=True)
+    ban_reason = models.CharField("Причина бана", max_length=200, blank=True)
 
     # ---- credential lifecycle --------------------------------------------
     password_changed_at = models.DateTimeField("Пароль изменён", default=timezone.now)

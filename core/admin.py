@@ -5,6 +5,8 @@ from django.utils.html import format_html
 
 from core import crypto
 
+from core.models import SecurityBan
+
 admin.site.site_header = "HIGHTAB · Панель управления"
 admin.site.site_title = "HIGHTAB Admin"
 admin.site.index_title = "Клуб"
@@ -56,11 +58,13 @@ class UserAdmin(RoleAdminMixin, admin.ModelAdmin):
     list_filter = ("role", "is_active", "is_staff", "is_superuser")
     search_fields = ("nickname", "email_index")
     ordering = ("-created_at",)
-    readonly_fields = ("email_index", "created_at", "last_login", "last_login_ip")
+    readonly_fields = ("email_index", "created_at", "last_login", "last_login_ip",
+                       "is_banned", "banned_at", "ban_reason")
     fieldsets = (
         ("Профиль", {"fields": ("nickname", "email", "phone", "age", "favourite_game")}),
         ("Клуб", {"fields": ("balance", "role", "is_active", "is_staff", "is_superuser")}),
-        ("Безопасность", {"fields": ("email_index", "last_login_ip", "last_login", "failed_logins", "locked_until")}),
+        ("Безопасность", {"fields": ("email_index", "last_login_ip", "last_login", "failed_logins",
+                                     "locked_until", "is_banned", "banned_at", "ban_reason")}),
         ("Служебное", {"fields": ("created_at", "groups", "user_permissions", "password")}),
     )
 
@@ -78,7 +82,8 @@ class UserAdmin(RoleAdminMixin, admin.ModelAdmin):
                 ("Профиль", {"fields": ("nickname", "email", "phone", "age", "favourite_game")}),
                 ("Клуб", {"fields": ("balance", "role", "is_active", "is_staff", "is_superuser")}),
                 ("Безопасность", {"fields": ("email_index", "last_login_ip", "last_login",
-                                             "failed_logins", "locked_until")}),
+                                             "failed_logins", "locked_until",
+                                             "is_banned", "banned_at", "ban_reason")}),
                 ("Служебное", {"fields": ("created_at", "groups", "user_permissions")}),
             ]
             return base
@@ -130,3 +135,25 @@ class BookingAdmin(RoleAdminMixin, admin.ModelAdmin):
         if not self._allowed(request, "edit_bookings"):
             return
         self._audit_bulk(request, queryset, "completed")
+
+
+@admin.register(SecurityBan)
+class SecurityBanAdmin(RoleAdminMixin, admin.ModelAdmin):
+    capability_view = "view_security"
+    capability_edit = "view_security"
+    list_display = ("scope", "label", "reason", "is_current", "hits",
+                    "created_at", "expires_at")
+    list_filter = ("scope", "is_active")
+    readonly_fields = ("key", "label", "reason", "hits", "created_at", "last_hit_at")
+    actions = ("lift_ban",)
+
+    @admin.display(boolean=True, description="Действует")
+    def is_current(self, obj):
+        return obj.is_current
+
+    @admin.action(description="Снять выбранные баны")
+    def lift_ban(self, request, queryset):
+        from core.bans import unban
+
+        for row in queryset:
+            unban(row, actor=request.user.nickname or str(request.user.pk))

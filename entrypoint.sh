@@ -166,11 +166,22 @@ python manage.py ensure_admin
 
 python manage.py collectstatic --noinput --clear >/dev/null
 
+# Доверяем X-Forwarded-* только Known proxy-сетям. "*" позволял клиенту
+# подменить REMOTE_ADDR через X-Forwarded-For и обойти лимиты/баны.
+# Если edge Render приходит с публичным адресом, задайте FORWARDED_ALLOW_IPS
+# в переменных окружения — но NEVER "*".
+_FORWARDED_ALLOW="${FORWARDED_ALLOW_IPS:-127.0.0.1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16}"
+
 exec gunicorn hightab.wsgi:application \
     --bind "0.0.0.0:${PORT:-8000}" \
     --workers "${GUNICORN_WORKERS:-3}" \
     --threads 4 \
     --timeout 60 \
+    --graceful-timeout 30 \
+    --keep-alive 2 \
+    --limit-request-line 4096 \
+    --limit-request-fields 100 \
+    --limit-request-field_size 8190 \
     --access-logfile - \
     --error-logfile - \
-    --forwarded-allow-ips="*"
+    --forwarded-allow-ips="$_FORWARDED_ALLOW"

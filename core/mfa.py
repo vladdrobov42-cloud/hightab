@@ -25,6 +25,7 @@ from importlib import import_module
 
 from django.conf import settings
 from django.contrib.auth.hashers import check_password, make_password
+from django.db import transaction
 from django.utils import timezone
 
 logger = logging.getLogger("django.security")
@@ -103,16 +104,48 @@ def hash_recovery_code(code: str) -> str:
 
 
 def consume_recovery_code(user, code: str) -> bool:
-    """Mark a recovery code as used. Returns True on success."""
+    """
+    Atomically consume a single-use recovery code.
+
+    Without the row lock two parallel requests both see ``used_at is NULL``
+    and both accept the same code — a race that defeats single-use semantics.
+    """
     from accounts.models import RecoveryCode
 
     normalised = code.strip().upper()
-    for rc in RecoveryCode.objects.filter(user=user, used_at__isnull=True):
-        if check_password(normalised, rc.code_hash):
-            rc.used_at = timezone.now()
-            rc.save(update_fields=["used_at"])
-            return True
+    with transaction.atomic():
+        rows = list(
+            RecoveryCode.objects.select_for_update().filter(user=user, used_at__isnull=True)
+        )
+        for rc in rows:
+            if check_password(normalised, rc.code_hash):
+                rc.used_at = timezone.now()
+                rc.save(update_fields=["used_at"])
+                return True
     return False
+
+
+def confirm_totp(user, code: str) -> bool:
+    """
+    Verify a TOTP code and persist its counter under a row lock.
+
+    The counter is the replay guard.  Checking it and saving it in separate
+    statements leaves a window in which two simultaneous logins can accept the
+    same 30-second code; ``SELECT … FOR UPDATE`` closes that window.
+    """
+    from accounts.models import TOTPSecret
+
+    with transaction.atomic():
+        totp = TOTPSecret.objects.select_for_update().filter(
+            user=user, confirmed=True).first()
+        if totp is None:
+            return False
+        ok, counter = verify_totp(totp.secret, code, totp.last_used_counter)
+        if ok:
+            totp.last_used_counter = counter
+            totp.last_used_at = timezone.now()
+            totp.save(update_fields=["last_used_counter", "last_used_at"])
+        return ok
 
 
 # ---------------------------------------------------------------------------
@@ -229,12 +262,16 @@ def revoke_all_sessions(user) -> int:
     from django.contrib.sessions.models import Session
 
     now = timezone.now()
-    updated = DeviceSession.objects.filter(user=user, revoked_at__isnull=True).update(revoked_at=now)
-
+    # Collect first, then revoke: updating ``revoked_at`` before reading the
+    # keys made the second query empty, so Django's Session rows survived and
+    # "log out everywhere" only updated our bookkeeping table.
     keys = list(
         DeviceSession.objects.filter(user=user, revoked_at__isnull=True)
         .values_list("session_key", flat=True)
     )
+    updated = DeviceSession.objects.filter(
+        user=user, revoked_at__isnull=True
+    ).update(revoked_at=now)
     for key in keys:
         Session.objects.filter(session_key=key).delete()
     return updated
