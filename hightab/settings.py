@@ -141,7 +141,7 @@ MIDDLEWARE = [
     "core.middleware.APIGuardMiddleware",
     "django.middleware.security.SecurityMiddleware",
     "whitenoise.middleware.WhiteNoiseMiddleware",
-    "django.contrib.sessions.middleware.SessionMiddleware",
+    "core.sessions.DualSessionMiddleware",
     "django.middleware.common.CommonMiddleware",
     # CSRF failures are attacks too — this subclass bans the caller.
     "core.middleware.BanningCsrfViewMiddleware",
@@ -177,6 +177,7 @@ TEMPLATES = [
                 "django.contrib.auth.context_processors.auth",
                 "django.contrib.messages.context_processors.messages",
                 "core.context_processors.site_context",
+                "core.context_processors.last_account",
                 "core.context_processors.panel_context",
             ],
         },
@@ -401,6 +402,10 @@ else:  # auto
 _COOKIE_PREFIX = "__Host-" if _COOKIE_HOST_PREFIX else ""
 
 SESSION_COOKIE_NAME = f"{_COOKIE_PREFIX}hightab_sid"
+# The operator panel keeps its own session: two tabs on the same device can
+# then stay signed into different accounts without overwriting each other.
+ADMIN_SESSION_COOKIE_NAME = f"{_COOKIE_PREFIX}hightab_admin_sid"
+LAST_ACCOUNT_COOKIE = f"{_COOKIE_PREFIX}hightab_last"
 SESSION_COOKIE_PATH = "/"
 SESSION_COOKIE_DOMAIN = None
 SESSION_COOKIE_HTTPONLY = True

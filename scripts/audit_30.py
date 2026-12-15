@@ -42,6 +42,7 @@ import django  # noqa: E402
 django.setup()
 
 from django.conf import settings  # noqa: E402
+from django.contrib.auth import BACKEND_SESSION_KEY, HASH_SESSION_KEY, SESSION_KEY  # noqa: E402
 from django.contrib.sessions.models import Session  # noqa: E402
 from django.core.cache import cache  # noqa: E402
 from django.core.management import call_command  # noqa: E402
@@ -60,6 +61,7 @@ from core.audit_chain import verify  # noqa: E402
 from core.bans import ban, is_banned, unban  # noqa: E402
 from core.middleware import client_ip  # noqa: E402
 from core.models import SecurityBan  # noqa: E402
+from core.sessions import AdminSessionStore  # noqa: E402
 
 PANEL = "/control-tower-7f3a/"
 IP_PUBLIC = "198.51.100.10"
@@ -68,6 +70,17 @@ IP_CLIENT = "198.51.100.30"
 IP_SUPPORT = "198.51.100.40"
 
 results: list[tuple[int, str, bool, str]] = []
+
+
+def force_admin(client, user):
+    """Authenticate the *panel* session of a test client."""
+    store = AdminSessionStore()
+    store.cycle_key()
+    store[SESSION_KEY] = str(user.pk)
+    store[BACKEND_SESSION_KEY] = "accounts.backends.EmailBackend"
+    store[HASH_SESSION_KEY] = user.get_session_auth_hash()
+    store.save()
+    client.cookies[settings.ADMIN_SESSION_COOKIE_NAME] = store.session_key
 
 
 def check(n: int, name: str, ok: bool, detail: str = "") -> None:
@@ -112,6 +125,8 @@ def make_client(role: str, ip: str):
     user.save()
     c = Client(REMOTE_ADDR=ip)
     c.force_login(user)
+    if user.is_staff:
+        force_admin(c, user)
     return c, user
 
 
@@ -284,6 +299,7 @@ check(43, "легитимный GET не заблокирован", r.status_cod
 owner = get_owner()
 c = Client(REMOTE_ADDR=IP_OWNER)
 c.force_login(owner)
+force_admin(c, owner)
 with override_settings(ADMIN_IP_ALLOWLIST=["203.0.113.200"]):
     r = c.get(PANEL + "dashboard/")
 check(44, "ADMIN_IP_ALLOWLIST реально работает и не банит",
@@ -293,6 +309,7 @@ reset_state()
 owner = get_owner()
 c = Client(REMOTE_ADDR=IP_OWNER)
 c.force_login(owner)
+force_admin(c, owner)
 with override_settings(ADMIN_WRITE_RATE_LIMIT=1):
     r1 = c.post(PANEL + "step-up/", {"password": "wrong"})
     r2 = c.post(PANEL + "step-up/", {"password": "wrong"})
@@ -305,6 +322,7 @@ reset_state()
 owner = get_owner()
 c = Client(REMOTE_ADDR=IP_OWNER)
 c.force_login(owner)
+force_admin(c, owner)
 with override_settings(MTLS_REQUIRED=True, MTLS_PROTECTED_PREFIXES=(PANEL,),
                        MTLS_ALLOWED_FINGERPRINTS=("abc123",)):
     r = c.get(PANEL + "dashboard/")
@@ -315,6 +333,7 @@ reset_state()
 owner = get_owner()
 c = Client(REMOTE_ADDR=IP_OWNER)
 c.force_login(owner)
+force_admin(c, owner)
 with override_settings(MTLS_REQUIRED=True, MTLS_PROTECTED_PREFIXES=(PANEL,),
                        MTLS_ALLOWED_FINGERPRINTS=("abc123",)):
     r = c.get(PANEL + "dashboard/", HTTP_X_CLIENT_VERIFY="SUCCESS",
@@ -379,6 +398,7 @@ check(53, "CSRF-токен не уходит в cookie",
 owner = get_owner()
 c = Client(REMOTE_ADDR=IP_OWNER)
 c.force_login(owner)
+force_admin(c, owner)
 r = c.get("/account/")
 check(54, "no-store на страницах аккаунта",
       "no-store" in r.headers.get("cache-control", ""))
@@ -578,7 +598,9 @@ reset_state()
 
 # Смена устройства завершает сессию, но не банит аккаунт администратора.
 _fp = Client(REMOTE_ADDR=IP_PUBLIC, HTTP_USER_AGENT="DesktopBrowser/1.0")
-_fp.force_login(get_owner())
+_fp_owner = get_owner()
+_fp.force_login(_fp_owner)
+force_admin(_fp, _fp_owner)
 _fp.get("/control-tower-7f3a/dashboard/")
 r = _fp.get("/control-tower-7f3a/dashboard/", HTTP_USER_AGENT="PhoneBrowser/2.0")
 check(79, "несовпадение отпечатка не банит аккаунт",
@@ -637,6 +659,52 @@ for _rid in ("MTLS", "CSRF", "ADMIN-FLOOD", "LOGIN-FLOOD", "TEST"):
 check(83, "не-атаки не создают авто-бан",
       not is_banned("ip", "198.51.100.244"),
       f"banned={bool(is_banned('ip', '198.51.100.244'))}")
+reset_state()
+
+# Две независимые сессии в одном браузере: кабинет и панель не перезаписывают
+# друг друга при входе в другой аккаунт во второй вкладке.
+_tabs = Client(REMOTE_ADDR=IP_PUBLIC)
+_guest_a = User.objects.create_user(
+    email="tab-a@example.com", nickname="TabA", password="Str0ng-Pass-123!")
+_tabs.force_login(_guest_a)
+_tabs_owner = get_owner()
+force_admin(_tabs, _tabs_owner)
+_r_guest = _tabs.get("/account/")
+_r_admin = _tabs.get(PANEL + "dashboard/")
+check(84, "один браузер: гость и администратор одновременно",
+      _r_guest.status_code == 200 and _r_admin.status_code == 200,
+      f"guest={_r_guest.status_code}, panel={_r_admin.status_code}")
+reset_state()
+
+_guest_b = User.objects.create_user(
+    email="tab-b@example.com", nickname="TabB", password="Str0ng-Pass-123!")
+_tabs.force_login(_guest_b)          # «вторая вкладка вошла в другой аккаунт»
+_r_guest = _tabs.get("/account/")
+_r_admin = _tabs.get(PANEL + "dashboard/")
+check(85, "смена аккаунта в кабинете не ломает панель и не банит",
+      _r_guest.status_code == 200 and _r_admin.status_code == 200
+      and not is_banned("ip", IP_PUBLIC),
+      f"guest={_r_guest.status_code}, panel={_r_admin.status_code}")
+_guest_a.delete()
+_guest_b.delete()
+reset_state()
+
+_last_user = User.objects.create_user(
+    email="last-account@example.com", nickname="LastUser",
+    password="Str0ng-Pass-123!")
+_last_client = Client(REMOTE_ADDR=IP_PUBLIC)
+_r = _last_client.post("/account/login/",
+                       {"email": _last_user.email, "password": "Str0ng-Pass-123!"})
+_hint_client = Client(REMOTE_ADDR=IP_PUBLIC)
+if settings.LAST_ACCOUNT_COOKIE in _last_client.cookies:
+    _hint_client.cookies[settings.LAST_ACCOUNT_COOKIE] = (
+        _last_client.cookies[settings.LAST_ACCOUNT_COOKIE])
+_page = _hint_client.get("/account/login/").content.decode("utf-8", "replace")
+check(86, "система помнит последний аккаунт и показывает подсказку",
+      _r.status_code == 302 and settings.LAST_ACCOUNT_COOKIE in _last_client.cookies
+      and "LastUser" in _page,
+      f"HTTP {_r.status_code}, cookie={settings.LAST_ACCOUNT_COOKIE in _last_client.cookies}")
+_last_user.delete()
 reset_state()
 
 failed = [x for x in results if not x[2]]

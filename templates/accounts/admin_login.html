@@ -7,6 +7,9 @@
       <p class="eyebrow"><span></span> ADMIN ACCESS</p>
       <h1>Панель управления</h1>
       <p class="f__hint">Доступ только для администраторов клуба. Все попытки входа логируются с IP-адресом.</p>
+      {% if last_account %}
+      <p class="f__hint" style="margin-top:8px">Последний вход в панель: <b>{{ last_account.nick }}</b>.</p>
+      {% endif %}
       <form method="post" novalidate autocomplete="off">
         {% csrf_token %}
         <input type="hidden" name="next" value="{{ request.GET.next }}" />

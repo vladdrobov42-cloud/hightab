@@ -14,6 +14,10 @@
           Минута — и место за PC закреплено за тобой. 60 бонусных минут начисляются сразу после регистрации.
         {% endif %}
       </p>
+      {% if last_account %}
+      <p class="f__hint" style="margin-top:10px">Последний вход: <b>{{ last_account.nick }}</b> —
+        {% if last_account.scope == 'admin' %}панель управления{% else %}личный кабинет{% endif %}.</p>
+      {% endif %}
       <ul class="auth-benefits">
         <li><b>+60 мин</b> бонусом на счёт</li>
         <li><b>Бронь</b> места онлайн</li>

@@ -9,6 +9,20 @@ def site_context(request):
     }
 
 
+def last_account(request):
+    """Hint on the login forms: who signed in here most recently."""
+    from core.sessions import read_last_account
+
+    data = read_last_account(request)
+    if not data:
+        return {}
+    return {"last_account": {
+        "nick": str(data.get("nick") or data.get("email") or "")[:80],
+        "email": str(data.get("email") or "")[:120],
+        "scope": data.get("scope") if data.get("scope") in ("admin", "guest") else "guest",
+    }}
+
+
 def panel_context(request):
     """
     Навигация панели для стандартных страниц Django admin.

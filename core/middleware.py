@@ -1149,8 +1149,12 @@ class AdminGateMiddleware:
                 messages.info(request, "Требуется вход администратора")
                 return redirect(f"{reverse('accounts:admin_login')}?next={path}")
             if not request.user.is_staff:
-                logger.warning("admin access denied user=%s ip=%s", request.user.pk, ip)
-                return banned_response(request, "Панель доступна только администраторам")
+                # A guest identity reaching the panel (e.g. an old tab) is a
+                # normal tab-switch, not an attack: send them to the panel's
+                # own login without touching the guest session or any ban.
+                logger.info("admin access denied user=%s ip=%s", request.user.pk, ip)
+                messages.info(request, "Войдите в панель под административной учётной записью")
+                return redirect(f"{reverse('accounts:admin_login')}?next={path}")
 
             # Мутирующие запросы считаем отдельно: листать список — дешево,
             # а массовое удаление или выгрузка всей базы — нет.

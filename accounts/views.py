@@ -31,6 +31,7 @@ from accounts.forms import AdminLoginForm, LoginForm, ProfileForm, RegisterForm
 from club.models import AuditLog, Booking
 from core import mfa
 from core.middleware import client_ip, rate_limit, subnet_of
+from core.sessions import read_last_account
 
 logger = logging.getLogger("django.security")
 
@@ -81,7 +82,11 @@ def register_view(request):
     if request.user.is_authenticated:
         return redirect("accounts:account")
 
-    form = RegisterForm(request.POST or None)
+    _last = read_last_account(request)
+    _initial = ({"email": _last["email"]}
+                if _last and _last.get("scope") == "guest" and _last.get("email")
+                else None)
+    form = RegisterForm(request.POST or None, initial=_initial)
     if request.method == "POST":
         from core.bans import honeypot_hit
         from core.middleware import banned_response
@@ -114,7 +119,11 @@ def login_view(request):
     if request.user.is_authenticated:
         return redirect("accounts:account")
 
-    form = LoginForm(request.POST or None)
+    _last = read_last_account(request)
+    _initial = ({"email": _last["email"]}
+                if _last and _last.get("scope") == "guest" and _last.get("email")
+                else None)
+    form = LoginForm(request.POST or None, initial=_initial)
     if request.method == "POST":
         limit = int(getattr(settings, "RATE_LIMIT_LOGIN", 10))
         if not rate_limit(_rate_key("login", request), limit, 600):
@@ -247,7 +256,11 @@ def admin_login_view(request):
     # the operator still has exactly one account to manage.
     from django.contrib.auth import authenticate
 
-    form = AdminLoginForm(request.POST or None)
+    _last = read_last_account(request)
+    _initial = ({"email": _last["email"]}
+                if _last and _last.get("scope") == "admin" and _last.get("email")
+                else None)
+    form = AdminLoginForm(request.POST or None, initial=_initial)
     if request.method == "POST":
         ip = client_ip(request)
         limit = int(getattr(settings, "RATE_LIMIT_ADMIN_LOGIN", 5))
