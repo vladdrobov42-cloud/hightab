@@ -132,13 +132,20 @@ def ban(
     permanent: bool = True,
     user=None,
 ) -> SecurityBan | None:
-    """Create or escalate a ban. ``hours=None`` with ``permanent=True`` = forever."""
+    """
+    Create or escalate a ban. ``permanent=True`` = forever; a temporary ban
+    without an explicit duration now lasts one hour instead of forever —
+    that bug used to turn every "temporary" rate-limit ban into a permanent
+    lockout.
+    """
     if not getattr(settings, "BAN_ENABLED", True) or not value:
         return None
 
     key = _key(scope, str(value))
     now = timezone.now()
-    expires = None if permanent or hours is None else now + timedelta(hours=hours)
+    expires = None if permanent else now + timedelta(
+        hours=hours if hours is not None else 1
+    )
     label = _label(scope, str(value))
 
     try:
@@ -208,25 +215,31 @@ def ban_request(
     rule_id: str,
     reason: str,
     user=None,
-    permanent: bool = True,
-    subnet: bool = True,
+    permanent: bool = False,
+    subnet: bool = False,
+    hours: float | None = None,
 ) -> SecurityBan | None:
-    """Ban the caller of a hostile request on all applicable scopes."""
+    """
+    Ban the IP of a hostile caller. Never ban an account automatically.
+
+    Account bans are reserved for the explicit owner action in the panel;
+    every automatic detector (WAF, CSRF, rate limits, MFA typos) used to be
+    able to lock the owner out of the panel needed to lift the ban. Even
+    permanent requests are downgraded to a one-hour IP-only ban here.
+    """
     if not getattr(settings, "BAN_ENABLED", True):
         return None
     from core.middleware import client_ip, subnet_of
 
     ip = client_ip(request)
     detail = f"{rule_id}: {reason}"
-    row = ban("ip", ip, detail, request=request, permanent=permanent, user=user)
+    row = ban("ip", ip, detail, request=request, permanent=False,
+              hours=hours, user=None)
 
     if subnet and getattr(settings, "BAN_SUBNET_ON_ATTACK", True):
-        hours = float(getattr(settings, "BAN_SUBNET_HOURS", 24))
+        net_hours = float(getattr(settings, "BAN_SUBNET_HOURS", 1))
         ban("subnet", subnet_of(ip), detail, request=request,
-            permanent=False, hours=hours)
-
-    if user is not None and getattr(user, "is_authenticated", False):
-        ban("user", str(user.pk), detail, request=request, permanent=permanent, user=user)
+            permanent=False, hours=net_hours)
     return row
 
 
@@ -258,19 +271,10 @@ def register_failure(request, slug: str, limit: int, permanent_after: int,
     except Exception:  # noqa: BLE001
         count = 1
 
-    if count >= permanent_after:
-        ban_request(request, "AUTH-BRUTE", f"{reason} ({count} failures)",
-                    user=user, permanent=True, subnet=True)
-        try:
-            cache.delete(key)
-        except Exception:  # noqa: BLE001
-            pass
-        return True
-    if count >= limit:
-        ban_request(request, "AUTH-BRUTE", f"{reason} ({count} failures)",
-                    user=user, permanent=False,
-                    subnet=False)
-    return False
+    # No automatic bans for authentication typos. Django's own per-account
+    # lockout (failed_logins / locked_until) already throttles brute force;
+    # a SecurityBan here only locked the owner out of the recovery panel.
+    return count >= limit
 
 
 def honeypot_hit(request, field: str = "website") -> bool:

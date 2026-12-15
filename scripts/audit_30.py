@@ -167,8 +167,8 @@ reset_state()
 c_user, user_client = make_client("client", IP_CLIENT)
 r = c_user.get(PANEL + "dashboard/")
 check(18, "панель закрыта обычному пользователю", r.status_code in (302, 403))
-check(19, "попытка входа в панель банит аккаунт",
-      bool(user_client.is_banned or is_banned("ip", IP_CLIENT)))
+check(19, "попытка входа в панель не банит аккаунт",
+      not (user_client.is_banned or is_banned("ip", IP_CLIENT)))
 reset_state()
 
 c, owner = make_client("owner", IP_OWNER)
@@ -210,8 +210,8 @@ attack_ip = "203.0.113.77"
 a = Client(REMOTE_ADDR=attack_ip)
 r = a.get("/news/?q=%24%7Bjndi%3Aldap%3A%2F%2Fevil%7D")
 check(32, "WAF блокирует JNDI", r.status_code == 403, f"HTTP {r.status_code}")
-check(33, "WAF-срабатывание банит IP навсегда",
-      (lambda row: bool(row and row.is_current and row.is_permanent))(
+check(33, "WAF-срабатывание банит IP временно",
+      (lambda row: bool(row and row.is_current and not row.is_permanent))(
           is_banned("ip", attack_ip)))
 reset_state()
 
@@ -243,22 +243,23 @@ reset_state()
 
 a = Client(REMOTE_ADDR=attack_ip, enforce_csrf_checks=True)
 r = a.post("/account/login/", {"email": "x@example.com", "password": "wrong"})
-check(38, "подделка CSRF банит",
-      r.status_code == 403 and bool(is_banned("ip", attack_ip)))
+check(38, "подделка CSRF не банит и объясняет причину",
+      r.status_code == 403 and not is_banned("ip", attack_ip)
+      and "Форма устарела" in r.content.decode("utf-8", "replace"))
 reset_state()
 
 with override_settings(SCANNER_404_LIMIT=3):
     a = Client(REMOTE_ADDR=attack_ip)
     for i in range(3):
         a.get(f"/net-takoy-{i}/")
-check(39, "сканирование 404 банит", bool(is_banned("ip", attack_ip)))
+check(39, "сканирование 404 не банит", not is_banned("ip", attack_ip))
 reset_state()
 
 with override_settings(RATE_LIMIT_GLOBAL_IP=2, RATE_LIMIT_GLOBAL_SUBNET=0):
     a = Client(REMOTE_ADDR=attack_ip)
     codes = [a.get("/about/").status_code for _ in range(3)]
-check(40, "глобальный flood-лимит банит",
-      codes[:2] == [200, 200] and codes[2] == 403 and bool(is_banned("ip", attack_ip)),
+check(40, "глобальный flood-лимит не банит",
+      codes[:2] == [200, 200] and codes[2] == 429 and not is_banned("ip", attack_ip),
       str(codes))
 reset_state()
 
@@ -285,8 +286,8 @@ c = Client(REMOTE_ADDR=IP_OWNER)
 c.force_login(owner)
 with override_settings(ADMIN_IP_ALLOWLIST=["203.0.113.200"]):
     r = c.get(PANEL + "dashboard/")
-check(44, "ADMIN_IP_ALLOWLIST реально работает",
-      r.status_code == 403 and bool(is_banned("ip", IP_OWNER)))
+check(44, "ADMIN_IP_ALLOWLIST реально работает и не банит",
+      r.status_code == 403 and not is_banned("ip", IP_OWNER))
 reset_state()
 
 owner = get_owner()
@@ -296,7 +297,7 @@ with override_settings(ADMIN_WRITE_RATE_LIMIT=1):
     r1 = c.post(PANEL + "step-up/", {"password": "wrong"})
     r2 = c.post(PANEL + "step-up/", {"password": "wrong"})
 check(45, "лимит изменяющих запросов панели",
-      r2.status_code == 403 and bool(is_banned("ip", IP_OWNER)),
+      r1.status_code == 200 and r2.status_code == 429 and not is_banned("ip", IP_OWNER),
       f"{r1.status_code}/{r2.status_code}")
 reset_state()
 
@@ -609,6 +610,22 @@ _page = r.content.decode("utf-8", "replace")
 check(81, "забаненному показывается причина",
       r.status_code == 403 and "942100" in _page and "Причина" in _page,
       f"HTTP {r.status_code}")
+reset_state()
+
+_blocked = User.objects.create_user(
+    email="locked-audit@example.com", nickname="Locked",
+    password="Str0ng-Pass-123!")
+_blocked.is_banned = True
+_blocked.ban_reason = "Тестовая причина блокировки аккаунта"
+_blocked.save(update_fields=["is_banned", "ban_reason"])
+r = Client(REMOTE_ADDR=IP_PUBLIC).post(
+    "/account/login/",
+    {"email": _blocked.email, "password": "Str0ng-Pass-123!"})
+_page = r.content.decode("utf-8", "replace")
+check(82, "при входе видна причина блокировки аккаунта",
+      r.status_code == 403 and "Тестовая причина блокировки" in _page,
+      f"HTTP {r.status_code}")
+_blocked.delete()
 reset_state()
 
 failed = [x for x in results if not x[2]]

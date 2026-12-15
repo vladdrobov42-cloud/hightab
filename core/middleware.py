@@ -148,7 +148,8 @@ def client_ip(request) -> str:
     return remote
 
 
-def banned_response(request=None) -> HttpResponseForbidden:
+def banned_response(request=None, reason_override: str = "",
+                    scope_override: str = "", expires_override: str = "") -> HttpResponseForbidden:
     """
     Explain to the banned visitor *why* access was denied.
 
@@ -187,6 +188,13 @@ def banned_response(request=None) -> HttpResponseForbidden:
             expires = "уточните у администратора"
     except Exception:  # noqa: BLE001 - never escalate a ban lookup
         pass
+
+    if reason_override:
+        reason = reason_override
+    if scope_override:
+        scope = scope_override
+    if expires_override:
+        expires = expires_override
 
     contact = escape(getattr(settings, "SUPPORT_EMAIL", ""))
     html = (
@@ -300,14 +308,12 @@ class BanGateMiddleware:
         if path not in ("/healthz/", "/robots.txt") and not path.startswith("/static/"):
             per_ip = int(getattr(settings, "RATE_LIMIT_GLOBAL_IP", 300) or 0)
             per_net = int(getattr(settings, "RATE_LIMIT_GLOBAL_SUBNET", 1200) or 0)
+            # Rate limits throttle; they must never ban. A shared NAT or a
+            # busy admin importing data can easily exceed 300 req/min.
             if per_ip and not rate_limit(f"flood:ip:{ip}", per_ip, 60):
-                ban_request(request, "FLOOD", f"{per_ip}+ requests/minute",
-                            permanent=False, subnet=False)
-                return banned_response(request)
+                return JsonResponse({"error": "rate_limited"}, status=429)
             if per_net and not rate_limit(f"flood:net:{subnet_of(ip)}", per_net, 60):
-                ban_request(request, "FLOOD", f"{per_net}+ requests/minute from subnet",
-                            permanent=False, subnet=True)
-                return banned_response(request)
+                return JsonResponse({"error": "rate_limited"}, status=429)
 
         response = self.get_response(request)
 
@@ -327,8 +333,9 @@ class BanGateMiddleware:
                 count = 1
             except Exception:  # noqa: BLE001
                 count = 0
+            # Broken links from an old bookmark must not ban anybody.
             if count and count >= scanner_limit:
-                ban_request(request, "SCANNER", f"{count} missing paths in a minute")
+                logger.info("many 404s from %s (%d/min) — no ban applied", ip, count)
         return response
 
 
@@ -350,10 +357,9 @@ class HostGuardMiddleware:
         try:
             request.get_host()
         except DisallowedHost:
-            from core.bans import ban_request
-
-            ban_request(request, "HOST", "Disallowed Host header")
-            return banned_response(request)
+            # A misconfigured proxy can send a wrong Host; reject the request
+            # but do not punish the visitor behind it.
+            return banned_response(request, "Недопустимый Host-заголовок")
         return self.get_response(request)
 
 
@@ -485,20 +491,33 @@ class BanningCsrfViewMiddleware(CsrfViewMiddleware):
             return True
         return super()._origin_verified(request)
 
-    # Django 5.x names the hook ``_reject`` (there is no public ``reject``).
-    # Overriding the wrong name silently disabled the ban.
+    # A stale token is a usability problem, not an attack. Never ban for it
+    # and never show Django's debug-hint 403 page — explain what to do.
     def _reject(self, request, reason):
-        if request.path not in self._LOGOUT_PATHS:
-            try:
-                from core.bans import ban_request
+        from django.utils.html import escape
 
-                ban_request(
-                    request, "CSRF", f"CSRF failure: {reason}",
-                    permanent=False, subnet=False,
-                )
-            except Exception:  # noqa: BLE001
-                logger.exception("ban after CSRF failure failed")
-        return super()._reject(request, reason)
+        back = request.META.get("HTTP_REFERER") or "/"
+        if not back.startswith("/") and not back.startswith(
+            ("https://", "http://")
+        ):
+            back = "/"
+        html = (
+            "<!doctype html><html lang=\"ru\"><head><meta charset=\"utf-8\">"
+            "<title>Обновите страницу — HIGHTAB</title>"
+            "<style>body{font-family:system-ui,sans-serif;background:#0e1116;"
+            "color:#e8edf4;margin:0;padding:8vh 20px;text-align:center}"
+            ".card{max-width:520px;margin:auto;background:#151b23;"
+            "border:1px solid #2a3441;border-radius:16px;padding:32px}"
+            "h1{font-size:21px;margin:0 0 14px}a{color:#6cc7ff}"
+            "small{color:#8996a8}</style></head><body><div class=\"card\">"
+            "<h1>Форма устарела</h1>"
+            "<p>Защитный токен формы истёк или страница открыта слишком давно. "
+            "Никакой блокировки не применено — просто обновите страницу и "
+            "отправьте форму заново.</p>"
+            f"<p><a href=\"{escape(back)}\">Вернуться на страницу</a></p>"
+            f"<small>{escape(reason)[:200]}</small></div></body></html>"
+        )
+        return HttpResponseForbidden(html, content_type="text/html; charset=utf-8")
 
 
 # ===========================================================================
@@ -1105,29 +1124,22 @@ class AdminGateMiddleware:
         admin_prefix = f"/{getattr(settings, 'ADMIN_URL_PREFIX', 'control-tower-7f3a').strip('/')}/"
         if path.startswith(admin_prefix):
             ip = client_ip(request)
-            from core.bans import ban_request
 
             if not rate_limit(f"admin:{ip}", 30, 60):
                 logger.warning("admin rate-limit hit ip=%s", ip)
-                ban_request(request, "ADMIN-FLOOD", "Admin panel flood",
-                            permanent=False, subnet=False)
-                return banned_response(request)
+                return JsonResponse({"error": "rate_limited"}, status=429)
 
             allow = getattr(settings, "ADMIN_IP_ALLOWLIST", [])
             if allow and ip not in allow:
                 logger.warning("admin ip blocked ip=%s path=%s", ip, path)
-                ban_request(request, "ADMIN-IP", "Admin panel from a foreign IP",
-                            permanent=False, subnet=False)
-                return banned_response(request)
+                return banned_response(request, "Вход в панель разрешён только с ваших IP")
 
             if not request.user.is_authenticated:
                 messages.info(request, "Требуется вход администратора")
                 return redirect(f"{reverse('accounts:admin_login')}?next={path}")
             if not request.user.is_staff:
                 logger.warning("admin access denied user=%s ip=%s", request.user.pk, ip)
-                ban_request(request, "ADMIN-ROLE", "Non-staff access to admin panel",
-                            user=request.user, permanent=True, subnet=False)
-                return banned_response(request)
+                return banned_response(request, "Панель доступна только администраторам")
 
             # Мутирующие запросы считаем отдельно: листать список — дешево,
             # а массовое удаление или выгрузка всей базы — нет.
@@ -1146,8 +1158,5 @@ class AdminGateMiddleware:
                         )
                     except Exception:  # noqa: BLE001
                         pass
-                    ban_request(request, "ADMIN-WRITE",
-                                f"More than {limit} writes/minute",
-                                user=request.user, permanent=False, subnet=False)
-                    return banned_response(request)
+                    return JsonResponse({"error": "rate_limited"}, status=429)
         return self.get_response(request)

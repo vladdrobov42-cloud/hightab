@@ -43,6 +43,25 @@ def _audit(event: str, request, actor: str = "", details: str = "") -> None:
         logger.exception("audit log failed")
 
 
+def _blocked_account_response(request):
+    """Explain a blocked account at the login form instead of a generic error."""
+    from accounts.models import User
+    from core.middleware import banned_response
+
+    email = (request.POST.get("email") or "").strip()
+    user = User.objects.get_by_email(email)
+    if user is None or not (getattr(user, "is_banned", False) or user.is_locked):
+        return None
+    reason = getattr(user, "ban_reason", "") or (
+        "Временная блокировка: слишком много неудачных попыток входа"
+    )
+    expires = (
+        user.locked_until.strftime("%d.%m.%Y %H:%M")
+        if getattr(user, "locked_until", None) else "уточните у администратора"
+    )
+    return banned_response(request, reason, "Аккаунт", expires)
+
+
 def _safe_next(request, fallback: str = "/account/") -> str:
     nxt = request.POST.get("next") or request.GET.get("next") or ""
     if nxt.startswith("/") and not nxt.startswith("//"):
@@ -73,10 +92,6 @@ def register_view(request):
         if not rate_limit(_rate_key("reg", request), limit, 3600):
             messages.error(request, "Слишком много попыток регистрации. Попробуйте позже.")
             _audit("register_rate_limited", request)
-            from core.bans import ban_request
-
-            ban_request(request, "REG-FLOOD", "Registration flood",
-                        permanent=False, subnet=False)
             return render(request, "accounts/register.html",
                           {"form": form, "mode": "register"}, status=429)
         if form.is_valid():
@@ -105,16 +120,15 @@ def login_view(request):
         if not rate_limit(_rate_key("login", request), limit, 600):
             messages.error(request, "Слишком много попыток входа. Подождите 10 минут.")
             _audit("login_rate_limited", request, details=request.POST.get("email", "")[:60])
-            from core.bans import ban_request
-
-            ban_request(request, "LOGIN-FLOOD", "Login flood",
-                        permanent=False, subnet=False)
             return render(request, "accounts/register.html",
                           {"form": form, "mode": "login"}, status=429)
 
         if form.is_valid():
             from django.contrib.auth import authenticate
 
+            blocked = _blocked_account_response(request)
+            if blocked is not None:
+                return blocked
             user = authenticate(
                 request,
                 username=form.cleaned_data["email"],
@@ -153,8 +167,15 @@ def login_view(request):
                 getattr(settings, "AUTH_FAIL_PERMANENT_BAN", 12),
                 "Guest login brute force",
             ):
-                return banned_response(request)
-            messages.error(request, "Неверный email или пароль, либо аккаунт временно заблокирован.")
+                blocked = _blocked_account_response(request)
+                if blocked is not None:
+                    return blocked
+                return banned_response(
+                    request,
+                    "Слишком много неудачных попыток входа. Попробуйте позже.",
+                    "Аккаунт", "через 10 минут",
+                )
+            messages.error(request, "Неверный email или пароль.")
     return render(request, "accounts/register.html", {"form": form, "mode": "login"})
 
 
@@ -232,11 +253,7 @@ def admin_login_view(request):
         limit = int(getattr(settings, "RATE_LIMIT_ADMIN_LOGIN", 5))
         if not rate_limit(_rate_key("admin-login", request), limit, 900):
             _audit("admin_login_rate_limited", request, details=ip)
-            from core.bans import ban_request
-
-            ban_request(request, "ADMIN-LOGIN-FLOOD", "Admin login flood",
-                        permanent=False, subnet=False)
-            messages.error(request, "Слишком много попыток. Вход заблокирован на 15 минут.")
+            messages.error(request, "Слишком много попыток. Подождите 15 минут.")
             return render(request, "accounts/admin_login.html", {"form": form}, status=429)
 
         # Credentials are checked before the form's own validation, because
@@ -244,6 +261,9 @@ def admin_login_view(request):
         # is known to have a confirmed second factor.
         email = (request.POST.get("email") or "").strip()
         password = request.POST.get("password") or ""
+        blocked = _blocked_account_response(request)
+        if blocked is not None:
+            return blocked
         user = authenticate(request, username=email, password=password) if email and password else None
 
         if user is None:
@@ -254,8 +274,15 @@ def admin_login_view(request):
 
             if register_failure(request, "admin-login", 3, 6,
                                 "Admin login brute force"):
-                return banned_response(request)
-            messages.error(request, "Доступ запрещён.")
+                return banned_response(
+                    request, "Слишком много неудачных попыток входа в панель.",
+                    "Аккаунт", "через 15 минут",
+                )
+            if user is None:
+                blocked = _blocked_account_response(request)
+                if blocked is not None:
+                    return blocked
+            messages.error(request, "Неверный email или пароль.")
         elif not user.is_staff or not user.is_active:
             _audit("admin_login_denied_not_staff", request, details=email[:60])
             messages.error(request, "Доступ запрещён.")
@@ -280,7 +307,10 @@ def admin_login_view(request):
 
                     if register_failure(request, "admin-totp", 3, 6,
                                         "Admin second-factor brute force", user=user):
-                        return banned_response(request)
+                        return banned_response(
+                            request, "Слишком много неверных кодов подтверждения.",
+                            "Аккаунт", "через 15 минут",
+                        )
                     messages.error(
                         request,
                         "Неверный код. Введите код из приложения или один из "
