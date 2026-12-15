@@ -50,16 +50,20 @@ def _require(request, capability: str):
     Возвращает ``None``, когда доступ разрешён — так вызывающий код читается
     линейно: ``if (resp := _require(...)): return resp``.
     """
+    from core.middleware import security_page
+
     user = request.user
     if not user.is_authenticated or not user.is_staff:
-        return HttpResponseForbidden("Доступ только для администраторов")
+        return security_page("Доступ только для администраторов",
+                             "Эта страница предназначена для персонала клуба.")
     if not user.can(capability):
         AuditLog.objects.create(
             event="admin_capability_denied",
             actor=(user.nickname or "")[:120],
             details=f"{capability} on {request.path}"[:400],
         )
-        return HttpResponseForbidden("Недостаточно прав для этого раздела")
+        return security_page("Недостаточно прав",
+                             "Вашей роли не разрешено это действие.")
     return None
 
 
@@ -798,7 +802,9 @@ def booking_action(request, pk: int):
         "complete": ("confirmed", "completed"),
     }
     if action not in transitions:
-        return HttpResponseForbidden("Неизвестное действие")
+        from core.middleware import security_page
+
+        return security_page("Недопустимое действие", "Такое действие с бронью недоступно.")
 
     need, new_status = transitions[action]
     if booking.status != need:

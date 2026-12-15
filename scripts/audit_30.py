@@ -308,8 +308,8 @@ c.force_login(owner)
 with override_settings(MTLS_REQUIRED=True, MTLS_PROTECTED_PREFIXES=(PANEL,),
                        MTLS_ALLOWED_FINGERPRINTS=("abc123",)):
     r = c.get(PANEL + "dashboard/")
-check(46, "mTLS без сертификата отклоняет и банит",
-      r.status_code == 403 and bool(is_banned("ip", IP_OWNER)))
+check(46, "mTLS без сертификата отклоняет без бана",
+      r.status_code == 403 and not is_banned("ip", IP_OWNER))
 reset_state()
 
 owner = get_owner()
@@ -626,6 +626,17 @@ check(82, "при входе видна причина блокировки ак
       r.status_code == 403 and "Тестовая причина блокировки" in _page,
       f"HTTP {r.status_code}")
 _blocked.delete()
+reset_state()
+
+# Не-атаки никогда не создают авто-бан, сколько раз их ни вызови.
+from core.bans import ban_request as _ban_request  # noqa: E402
+
+_req = rf.get("/", REMOTE_ADDR="198.51.100.244")
+for _rid in ("MTLS", "CSRF", "ADMIN-FLOOD", "LOGIN-FLOOD", "TEST"):
+    _ban_request(_req, _rid, "not an attack")
+check(83, "не-атаки не создают авто-бан",
+      not is_banned("ip", "198.51.100.244"),
+      f"banned={bool(is_banned('ip', '198.51.100.244'))}")
 reset_state()
 
 failed = [x for x in results if not x[2]]

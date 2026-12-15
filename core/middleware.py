@@ -148,6 +148,44 @@ def client_ip(request) -> str:
     return remote
 
 
+def security_page(title: str, message: str, rows: tuple = (),
+                  contact_note: str = "", status: int = 403) -> HttpResponseForbidden:
+    """
+    One consistent, branded page for every security-related rejection.
+
+    ``rows`` is a sequence of ``(label, value)`` pairs. Used for bans, access
+    denials and CSRF expiry so the visitor never sees a bare Django 403.
+    """
+    from django.utils.html import escape
+
+    contact = escape(getattr(settings, "SUPPORT_EMAIL", ""))
+    details = "".join(
+        f"<dt>{escape(str(label))}</dt><dd>{escape(str(value))}</dd>"
+        for label, value in rows if value not in (None, "")
+    )
+    note = (
+        f"<p style=\"margin-top:26px;font-size:13px;color:#8996a8\">{escape(contact_note)} "
+        f"<a href=\"mailto:{contact}\">{contact}</a>.</p>"
+        if contact_note else ""
+    )
+    html = (
+        "<!doctype html><html lang=\"ru\"><head><meta charset=\"utf-8\">"
+        "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
+        f"<title>{escape(title)} — HIGHTAB</title>"
+        "<style>body{font-family:system-ui,sans-serif;background:#0e1116;color:#e8edf4;"
+        "margin:0;padding:8vh 20px;text-align:center}.card{max-width:560px;margin:auto;"
+        "background:#151b23;border:1px solid #2a3441;border-radius:16px;padding:32px}"
+        "h1{font-size:22px;margin:0 0 14px}p{font-size:15px;line-height:1.5}"
+        "dt{color:#8996a8;font-size:13px;margin-top:14px}"
+        "dd{margin:4px 0 0;font-size:15px;word-break:break-word}a{color:#6cc7ff}"
+        "</style></head><body><div class=\"card\">"
+        f"<h1>{escape(title)}</h1><p>{escape(message)}</p>"
+        f"{('<dl>' + details + '</dl>') if details else ''}{note}"
+        "</div></body></html>"
+    )
+    return HttpResponseForbidden(html, content_type="text/html; charset=utf-8", status=status)
+
+
 def banned_response(request=None, reason_override: str = "",
                     scope_override: str = "", expires_override: str = "") -> HttpResponseForbidden:
     """
@@ -196,26 +234,14 @@ def banned_response(request=None, reason_override: str = "",
     if expires_override:
         expires = expires_override
 
-    contact = escape(getattr(settings, "SUPPORT_EMAIL", ""))
-    html = (
-        "<!doctype html><html lang=\"ru\"><head><meta charset=\"utf-8\">"
-        "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
-        "<title>Доступ заблокирован — HIGHTAB</title>"
-        "<style>body{font-family:system-ui,sans-serif;background:#0e1116;color:#e8edf4;"
-        "margin:0;padding:8vh 20px;text-align:center}.card{max-width:560px;margin:auto;"
-        "background:#151b23;border:1px solid #2a3441;border-radius:16px;padding:32px}"
-        "h1{font-size:22px;margin:0 0 14px}dt{color:#8996a8;font-size:13px;margin-top:14px}"
-        "dd{margin:4px 0 0;font-size:15px;word-break:break-word}a{color:#6cc7ff}"
-        "</style></head><body><div class=\"card\"><h1>Доступ заблокирован службой безопасности</h1>"
-        "<p>Ваш запрос отклонён системой защиты сайта.</p><dl>"
-        f"<dt>Причина</dt><dd>{escape(reason) if reason else 'причина не указана'}</dd>"
-        f"<dt>Объект блокировки</dt><dd>{escape(scope) if scope else '—'}</dd>"
-        f"<dt>Срок до</dt><dd>{escape(expires) if expires else '—'}</dd>"
-        "</dl><p style=\"margin-top:26px;font-size:13px;color:#8996a8\">"
-        f"Если считаете, что это ошибка — напишите на <a href=\"mailto:{contact}\">{contact}</a>."
-        "</p></div></body></html>"
+    return security_page(
+        "Доступ заблокирован службой безопасности",
+        "Ваш запрос отклонён системой защиты сайта.",
+        (("Причина", reason or "причина не указана"),
+         ("Объект блокировки", scope or "—"),
+         ("Срок до", expires or "—")),
+        "Если считаете, что это ошибка — напишите на",
     )
-    return HttpResponseForbidden(html, content_type="text/html; charset=utf-8")
 
 
 # ===========================================================================
@@ -496,28 +522,13 @@ class BanningCsrfViewMiddleware(CsrfViewMiddleware):
     def _reject(self, request, reason):
         from django.utils.html import escape
 
-        back = request.META.get("HTTP_REFERER") or "/"
-        if not back.startswith("/") and not back.startswith(
-            ("https://", "http://")
-        ):
-            back = "/"
-        html = (
-            "<!doctype html><html lang=\"ru\"><head><meta charset=\"utf-8\">"
-            "<title>Обновите страницу — HIGHTAB</title>"
-            "<style>body{font-family:system-ui,sans-serif;background:#0e1116;"
-            "color:#e8edf4;margin:0;padding:8vh 20px;text-align:center}"
-            ".card{max-width:520px;margin:auto;background:#151b23;"
-            "border:1px solid #2a3441;border-radius:16px;padding:32px}"
-            "h1{font-size:21px;margin:0 0 14px}a{color:#6cc7ff}"
-            "small{color:#8996a8}</style></head><body><div class=\"card\">"
-            "<h1>Форма устарела</h1>"
-            "<p>Защитный токен формы истёк или страница открыта слишком давно. "
-            "Никакой блокировки не применено — просто обновите страницу и "
-            "отправьте форму заново.</p>"
-            f"<p><a href=\"{escape(back)}\">Вернуться на страницу</a></p>"
-            f"<small>{escape(reason)[:200]}</small></div></body></html>"
+        return security_page(
+            "Форма устарела",
+            "Защитный токен формы истёк или страница открыта слишком давно. "
+            "Никакой блокировки не применено — обновите страницу и отправьте "
+            "форму заново.",
+            (("Детали", reason[:200]),),
         )
-        return HttpResponseForbidden(html, content_type="text/html; charset=utf-8")
 
 
 # ===========================================================================

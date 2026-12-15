@@ -33,6 +33,14 @@ logger = logging.getLogger("hightab.waf")
 CACHE_PREFIX = "secban:"
 CACHE_TTL = 300
 
+# Only these detectors may create an automatic ban. Everything else throttles
+# or rejects the request but leaves the visitor free to try again.
+_SECURITY_BAN_RULES = frozenset({
+    "RECON",      # requests for /.env, /.git, /wp-login.php and similar
+    "METHOD",     # hostile HTTP verbs (TRACE, WebDAV, ...)
+    "HONEYPOT",   # a bot filled a hidden field
+})
+
 
 def _key(scope: str, value: str) -> str:
     raw = (
@@ -228,6 +236,15 @@ def ban_request(
     permanent requests are downgraded to a one-hour IP-only ban here.
     """
     if not getattr(settings, "BAN_ENABLED", True):
+        return None
+    # Auto-bans are exclusively for real security events: WAF detections
+    # (SQLi/XSS/traversal/RCE/SSRF/...), probes of known secret paths,
+    # hostile HTTP methods and filled bot honeypots. Configuration issues
+    # (mTLS, bad Host), rate limits and user mistakes never auto-ban.
+    security_rules = _SECURITY_BAN_RULES
+    # Every WAF rule has a numeric OWASP CRS id (942100, 944100, ...).
+    if rule_id not in security_rules and not rule_id.isdigit():
+        logger.info("auto-ban skipped for non-security rule %s", rule_id)
         return None
     from core.middleware import client_ip, subnet_of
 
