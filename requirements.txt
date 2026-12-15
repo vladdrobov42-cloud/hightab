@@ -19,7 +19,7 @@ cryptography==51.0.1
 pyotp>=2.9.0
 webauthn>=2.2.0
 qrcode[pil]>=7.4.2
-Pillow>=10.4.0
+Pillow>=13.0.0
 
 # --- outbound HTTP for the breached-password check (#30) -------------------
 requests>=2.32.0
