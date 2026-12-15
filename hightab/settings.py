@@ -137,6 +137,8 @@ MIDDLEWARE = [
     "core.middleware.MTLSGateMiddleware",
     # WAF / request sanitising runs as early as possible
     "core.middleware.WAFMiddleware",
+    # JSON API endpoints: rate limit, cross-site and key guards
+    "core.middleware.APIGuardMiddleware",
     "django.middleware.security.SecurityMiddleware",
     "whitenoise.middleware.WhiteNoiseMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
@@ -578,6 +580,17 @@ FIELD_ENCRYPTION_KEY = env("FIELD_ENCRYPTION_KEY", "")
 if not FIELD_ENCRYPTION_KEY and DEBUG:
     # deterministic dev key so local restarts can read their own data
     FIELD_ENCRYPTION_KEY = "dev-field-key-do-not-use-in-production-32b"
+
+# Two independent AES-256-GCM layers for every encrypted field (enc:v3:).
+# Existing v1/v2 rows remain readable and are upgraded when next saved.
+DOUBLE_ENCRYPTION = env_bool("DOUBLE_ENCRYPTION", True)
+
+# --- API hardening ---------------------------------------------------------
+API_PREFIXES = tuple(p.strip() for p in env_list("API_PREFIXES", "/api/") if p.strip())
+API_RATE_LIMIT = env_int("API_RATE_LIMIT", 60)          # requests/minute per IP
+API_ALLOW_CROSS_SITE = env_bool("API_ALLOW_CROSS_SITE", False)
+# Optional shared-secret keys; when set, every API call needs X-API-Key.
+API_KEYS = tuple(k.strip() for k in env_list("API_KEYS", "") if k.strip())
 
 # --------------------------------------------------------------------------
 # internationalisation

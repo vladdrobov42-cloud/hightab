@@ -5,9 +5,11 @@ from core import crypto
 
 
 def _is_encrypted(value) -> bool:
-    """True for any ciphertext produced by either the v1 or the v2 envelope."""
+    """True for any ciphertext produced by v1, v2 or the double-encrypted v3."""
     return isinstance(value, str) and (
-        value.startswith(crypto.PREFIX_V2) or value.startswith(crypto.PREFIX_V1)
+        value.startswith(crypto.PREFIX_V3)
+        or value.startswith(crypto.PREFIX_V2)
+        or value.startswith(crypto.PREFIX_V1)
     )
 
 

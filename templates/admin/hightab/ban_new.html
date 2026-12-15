@@ -1,0 +1,28 @@
+{% extends "admin/hightab/base.html" %}
+{% block sub %}Блокировка по IP, подсети или аккаунту. Созданный бан можно снять на этой же странице.{% endblock %}
+{% block content %}
+<style>
+  .ban-form label{display:block;font-size:12.5px;color:var(--muted);margin:0 0 6px}
+  .ban-form input,.ban-form select,.ban-form textarea{width:100%;padding:10px 12px;border-radius:9px;
+    border:1px solid var(--line);background:var(--panel2);color:var(--text);font-size:14px;
+    margin-bottom:14px;outline:none;box-sizing:border-box}
+  .ban-form textarea{resize:vertical}
+  .ban-form .err{color:var(--bad);font-size:12.5px;margin:-8px 0 12px}
+</style>
+<div class="panel" style="max-width:520px">
+  <h2>Новый бан</h2>
+  <form method="post" class="ban-form">
+    {% csrf_token %}
+    {% for field in form %}
+      <label for="id_{{ field.name }}">{{ field.label }}</label>
+      {{ field }}
+      {% for error in field.errors %}<div class="err">{{ error }}</div>{% endfor %}
+    {% endfor %}
+    {% for error in form.non_field_errors %}<div class="err">{{ error }}</div>{% endfor %}
+    <div style="display:flex;gap:10px;margin-top:4px">
+      <button class="btn p" type="submit">Заблокировать</button>
+      <a class="btn" href="{% url 'ht_admin:bans' %}">Отмена</a>
+    </div>
+  </form>
+</div>
+{% endblock %}

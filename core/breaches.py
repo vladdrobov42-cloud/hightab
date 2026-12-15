@@ -20,7 +20,12 @@ logger = logging.getLogger("django.security")
 
 
 def password_sha1(password: str) -> str:
-    return hashlib.sha1(password.encode("utf-8")).hexdigest().upper()
+    # HIBP k-anonymity requires exactly this SHA-1 digest; it is a lookup
+    # token, never a security primitive. usedforsecurity=False keeps SAST
+    # honest without changing the wire format.
+    return hashlib.sha1(  # nosec B324
+        password.encode("utf-8"), usedforsecurity=False
+    ).hexdigest().upper()
 
 
 def is_breached(password: str) -> tuple[bool, int]:

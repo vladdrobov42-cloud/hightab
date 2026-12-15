@@ -66,6 +66,9 @@ services:
         sync: false          # то же значение, что MASTER_ENCRYPTION_KEY
       - key: KEY_PROVIDER
         value: "env"
+      # Два независимых слоя AES-256-GCM для каждого поля (enc:v3:).
+      - key: DOUBLE_ENCRYPTION
+        value: "True"
 
       # ---- база: Supabase session pooler, порт 5432 ----
       - key: DATABASE_URL
@@ -115,6 +118,13 @@ services:
         value: "1200"
       - key: SCANNER_404_LIMIT
         value: "40"
+      # ---- JSON API ----
+      - key: API_PREFIXES
+        value: "/api/"
+      - key: API_RATE_LIMIT
+        value: "60"
+      - key: API_ALLOW_CROSS_SITE
+        value: "False"
       # mTLS включается только после настройки проверяющего сертификаты
       # прокси и выдачи клиентских сертификатов владельцу панели.
       - key: MTLS_REQUIRED

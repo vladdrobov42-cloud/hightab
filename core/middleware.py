@@ -18,7 +18,7 @@ from collections import defaultdict, deque
 
 from django.conf import settings
 from django.contrib import messages
-from django.http import HttpResponseForbidden, HttpResponseRedirect
+from django.http import HttpResponseForbidden, HttpResponseRedirect, JsonResponse
 from django.middleware.csrf import CsrfViewMiddleware
 from django.shortcuts import redirect
 from django.urls import reverse
@@ -302,6 +302,50 @@ class HostGuardMiddleware:
             ban_request(request, "HOST", "Disallowed Host header")
             return banned_response()
         return self.get_response(request)
+
+
+class APIGuardMiddleware:
+    """
+    Uniform hardening for JSON API endpoints (``/api/…`` by default).
+
+    * per-IP rate limit (separate from the global L7 flood guard);
+    * ``Sec-Fetch-Site: cross-site`` is rejected — browsers send this header
+      themselves, so a foreign page cannot use a visitor's browser as a proxy;
+    * optional shared-secret keys via ``X-API-Key`` (constant-time compare);
+    * read-only methods only — state changes belong to CSRF-protected views;
+    * responses are never cached.
+    """
+
+    def __init__(self, get_response):
+        self.get_response = get_response
+
+    def __call__(self, request):
+        prefixes = tuple(getattr(settings, "API_PREFIXES", ("/api/",)) or ())
+        if not prefixes or not request.path.startswith(prefixes):
+            return self.get_response(request)
+
+        ip = client_ip(request)
+        limit = int(getattr(settings, "API_RATE_LIMIT", 60) or 0)
+        if limit and not rate_limit(f"api:{ip}", limit, 60):
+            waf_logger.warning("API rate-limit hit ip=%s path=%s", ip, request.path[:120])
+            return JsonResponse({"error": "rate_limited"}, status=429)
+
+        fetch_site = request.META.get("HTTP_SEC_FETCH_SITE", "")
+        if fetch_site == "cross-site" and not getattr(settings, "API_ALLOW_CROSS_SITE", False):
+            return JsonResponse({"error": "cross_site_blocked"}, status=403)
+
+        keys = tuple(getattr(settings, "API_KEYS", ()) or ())
+        if keys:
+            supplied = request.headers.get("X-API-Key", "")
+            if not any(hmac.compare_digest(supplied, key) for key in keys):
+                return JsonResponse({"error": "invalid_api_key"}, status=401)
+
+        if request.method not in ("GET", "HEAD", "OPTIONS"):
+            return JsonResponse({"error": "method_not_allowed"}, status=405)
+
+        response = self.get_response(request)
+        response["Cache-Control"] = "no-store"
+        return response
 
 
 class BannedUserGateMiddleware:

@@ -4,6 +4,9 @@
 <div class="cards">
   <div class="card"><div class="k">Активных банов</div><div class="v">{{ bans|length }}</div></div>
 </div>
+<div style="margin:14px 0">
+  <a class="btn p" href="{% url 'ht_admin:ban_new' %}">+ Заблокировать IP / подсеть / аккаунт</a>
+</div>
 <div class="panel">
   <h2>Журнал банов</h2>
   {% if bans %}

@@ -1,3 +1,5 @@
+import ipaddress
+
 from django import forms
 from django.utils import timezone
 
@@ -104,3 +106,60 @@ class ContactForm(forms.Form):
         if self.cleaned_data.get("website"):
             raise forms.ValidationError("Спам обнаружен")
         return ""
+
+
+class ManualBanForm(forms.Form):
+    """Ручная блокировка из панели: IP, подсеть или аккаунт."""
+
+    SCOPES = [
+        ("ip", "IP-адрес"),
+        ("subnet", "Подсеть (CIDR)"),
+        ("user", "Аккаунт (email)"),
+    ]
+    DURATIONS = [
+        ("1", "1 час"),
+        ("24", "24 часа"),
+        ("168", "7 дней"),
+        ("0", "Навсегда"),
+    ]
+
+    scope = forms.ChoiceField(label="Тип", choices=SCOPES)
+    value = forms.CharField(
+        label="IP / подсеть / email", max_length=120,
+        widget=forms.TextInput(attrs={"placeholder": "198.51.100.7, 10.0.0.0/24 или guest@mail.com"}),
+    )
+    reason = forms.CharField(
+        label="Причина", max_length=200,
+        widget=forms.Textarea(attrs={"rows": 2, "placeholder": "Например: многократные атаки"}),
+    )
+    duration = forms.ChoiceField(label="Срок", choices=DURATIONS, initial="24")
+    target_user = None
+
+    def clean_value(self):
+        value = (self.cleaned_data.get("value") or "").strip()
+        scope = self.data.get("scope")
+        if scope == "ip":
+            try:
+                return str(ipaddress.ip_address(value))
+            except ValueError:
+                raise forms.ValidationError("Введите корректный IP-адрес")
+        if scope == "subnet":
+            try:
+                return str(ipaddress.ip_network(value, strict=False))
+            except ValueError:
+                raise forms.ValidationError("Введите подсеть в формате 198.51.100.0/24")
+        return value
+
+    def clean(self):
+        data = super().clean()
+        if data.get("scope") == "user" and not self.errors.get("value"):
+            from accounts.models import User
+
+            email = data.get("value", "")
+            user = User.objects.get_by_email(email)
+            if user is None:
+                self.add_error("value", "Аккаунт с таким email не найден")
+            else:
+                self.target_user = user
+                data["value"] = str(user.pk)
+        return data

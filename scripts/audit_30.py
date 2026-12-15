@@ -494,6 +494,87 @@ check(67, "Origin: null без токена всё ещё отклоняется
       r.status_code == 403, f"HTTP {r.status_code}")
 reset_state()
 
+# Ручные баны из панели: создание, снятие и защита от самоблокировки.
+_panel, _owner = make_client("owner", IP_PUBLIC)
+r = _panel.get("/control-tower-7f3a/bans/new/")
+check(68, "форма ручного бана доступна владельцу",
+      r.status_code == 200, f"HTTP {r.status_code}")
+reset_state()
+
+_panel, _owner = make_client("owner", IP_PUBLIC)
+r = _panel.post("/control-tower-7f3a/bans/new/",
+                {"scope": "ip", "value": "203.0.113.55",
+                 "reason": "audit manual", "duration": "24"})
+_row = SecurityBan.objects.filter(scope="ip").first()
+check(69, "ручной бан IP создаётся и активен",
+      r.status_code == 302 and _row is not None
+      and bool(is_banned("ip", "203.0.113.55")),
+      f"HTTP {r.status_code}, bans={SecurityBan.objects.count()}")
+if _row is not None:
+    r = _panel.post(f"/control-tower-7f3a/bans/{_row.pk}/unban/")
+check(70, "созданный вручную бан снимается из панели",
+      r.status_code == 302 and not is_banned("ip", "203.0.113.55"),
+      f"HTTP {r.status_code}")
+reset_state()
+
+_panel, _owner = make_client("owner", IP_PUBLIC)
+r = _panel.post("/control-tower-7f3a/bans/new/",
+                {"scope": "ip", "value": IP_PUBLIC,
+                 "reason": "self lock", "duration": "1"})
+check(71, "самоблокировка владельца через форму запрещена",
+      r.status_code == 200 and SecurityBan.objects.count() == 0
+      and not is_banned("ip", IP_PUBLIC),
+      f"HTTP {r.status_code}, bans={SecurityBan.objects.count()}")
+reset_state()
+
+# Двойное шифрование (enc:v3:) и обратная совместимость.
+from core import crypto  # noqa: E402
+
+_v3 = crypto.encrypt("двойная защита")
+check(72, "новые поля шифруются двумя слоями (enc:v3)",
+      str(_v3).startswith(crypto.PREFIX_V3) and crypto.decrypt(_v3) == "двойная защита",
+      str(_v3)[:12])
+
+try:
+    crypto.decrypt(str(_v3)[:-4] + "AAAA")
+    _tampered = True
+except crypto.DecryptionError:
+    _tampered = False
+check(73, "подмена второго слоя шифрования ловится",
+      not _tampered, f"tampered_ok={_tampered}")
+
+with override_settings(DOUBLE_ENCRYPTION=False):
+    _v2 = crypto.encrypt("старый формат")
+check(74, "старые токены enc:v2 остаются читаемыми",
+      str(_v2).startswith(crypto.PREFIX_V2) and crypto.decrypt(_v2) == "старый формат",
+      str(_v2)[:12])
+_upgraded = crypto.migrate_token(_v2)
+check(75, "migrate_token обновляет v2 до двойного шифрования",
+      str(_upgraded).startswith(crypto.PREFIX_V3)
+      and crypto.decrypt(_upgraded) == "старый формат",
+      str(_upgraded)[:12])
+
+# Защита API.
+_api = Client(REMOTE_ADDR=IP_PUBLIC, HTTP_SEC_FETCH_SITE="cross-site")
+r = _api.get("/api/slots/")
+check(76, "API блокирует cross-site запросы",
+      r.status_code == 403, f"HTTP {r.status_code}")
+reset_state()
+
+with override_settings(API_RATE_LIMIT=1):
+    _api = Client(REMOTE_ADDR=IP_PUBLIC)
+    _first = _api.get("/api/slots/").status_code
+    _second = _api.get("/api/slots/").status_code
+check(77, "API rate limit работает",
+      _first == 200 and _second == 429, f"{_first}/{_second}")
+reset_state()
+
+_api = Client(REMOTE_ADDR=IP_PUBLIC)
+r = _api.post("/api/slots/", {})
+check(78, "API принимает только безопасные методы",
+      r.status_code == 405, f"HTTP {r.status_code}")
+reset_state()
+
 failed = [x for x in results if not x[2]]
 print(f"\nИТОГО: {len(results) - len(failed)}/{len(results)} проверок пройдено")
 if failed:

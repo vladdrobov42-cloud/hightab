@@ -19,9 +19,11 @@ from __future__ import annotations
 
 import csv
 import datetime as dt
+import ipaddress
 import time
 from decimal import Decimal
 
+from django.contrib import messages
 from django.contrib.admin.views.decorators import staff_member_required
 from django.core.paginator import Paginator
 from django.db.models import Count, Max, Q, Sum
@@ -29,8 +31,9 @@ from django.http import HttpResponse, HttpResponseForbidden, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import NoReverseMatch, reverse
 from django.utils import timezone
-from django.views.decorators.http import require_GET, require_POST
+from django.views.decorators.http import require_GET, require_POST, require_http_methods
 
+from club.forms import ManualBanForm
 from club.models import AuditLog, Booking, ContactMessage, Seat, Tariff
 
 # Статусы, которые приносят деньги. Отменённые и ожидающие в выручку не идут.
@@ -446,6 +449,59 @@ def unban(request, pk):
         details=f"{row.scope}:{row.label}",
     )
     return redirect("ht_admin:bans")
+
+
+@staff_member_required
+@require_http_methods(["GET", "POST"])
+def manual_ban(request):
+    """Создать бан вручную: IP, подсеть или аккаунт, на срок или навсегда."""
+    if resp := _require(request, "view_security"):
+        return resp
+    from core.bans import ban
+    from core.middleware import client_ip
+
+    form = ManualBanForm(request.POST or None)
+    if request.method == "POST" and form.is_valid():
+        scope = form.cleaned_data["scope"]
+        value = form.cleaned_data["value"]
+        hours = int(form.cleaned_data["duration"])
+        reason = form.cleaned_data["reason"].strip()
+        actor = request.user.nickname or str(request.user.pk)
+
+        # Нельзя заблокировать самого себя — иначе владелец снова потеряет
+        # доступ к панели, с которой снимает баны.
+        own_ip = client_ip(request)
+        self_ban = False
+        if scope == "user" and form.target_user and form.target_user.pk == request.user.pk:
+            self_ban = True
+        elif scope == "ip" and value == own_ip:
+            self_ban = True
+        elif scope == "subnet":
+            try:
+                self_ban = ipaddress.ip_address(own_ip) in ipaddress.ip_network(value)
+            except ValueError:
+                self_ban = False
+        if self_ban:
+            form.add_error(None, "Нельзя заблокировать себя или подсеть, из которой вы работаете")
+        else:
+            target_user = form.target_user if scope == "user" else None
+            ban(
+                scope, value, f"MANUAL by {actor}: {reason}",
+                request=request, permanent=(hours == 0),
+                hours=(hours or None), user=target_user,
+            )
+            AuditLog.objects.create(
+                event="security_ban_manual",
+                actor=actor[:120],
+                details=f"{scope}:{value}:{reason}"[:400],
+            )
+            messages.success(request, f"Бан создан: {scope} {value}")
+            return redirect("ht_admin:bans")
+    return render(request, "admin/hightab/ban_new.html", {
+        **admin_context(request),
+        "title": "Новый бан",
+        "form": form,
+    })
 
 
 def security_center(request):

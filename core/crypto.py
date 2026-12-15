@@ -65,9 +65,10 @@ from django.core.exceptions import ImproperlyConfigured
 
 logger = logging.getLogger("hightab.crypto")
 
+PREFIX_V3 = "enc:v3:"
 PREFIX_V2 = "enc:v2:"
 PREFIX_V1 = "enc:v1:"
-PREFIX = PREFIX_V2
+PREFIX = PREFIX_V3
 
 # --- legacy constants (v1) -------------------------------------------------
 # These MUST stay byte-identical to what the original release wrote, otherwise
@@ -79,6 +80,14 @@ _LEGACY_SALT = b"bushido-kdf-salt-v1"
 _AAD = b"hightab.envelope.v2"
 _SALT = b"hightab-kdf-salt-v2"
 _WRAP_AAD = b"hightab.dek-wrap.v2"
+
+# --- v3 constants (double envelope) ---------------------------------------
+# A second, independent AES-256-GCM layer wraps the v2 ciphertext. Its key is
+# derived from the same KEK with a different HKDF salt/info, so a leak of the
+# inner DEK alone never reveals the plaintext. Both layers are authenticated.
+_AAD_INNER_V3 = b"hightab.envelope.v3.inner"
+_AAD_OUTER_V3 = b"hightab.envelope.v3.outer"
+_SALT_OUTER = b"hightab-kdf-salt-v3-outer"
 
 NONCE_BYTES = 12          # 96-bit nonce — the AES-GCM recommended size
 KEY_VERSION_BYTES = 8
@@ -354,6 +363,20 @@ class KeyRing:
         """Derive the DEK that belongs to a specific version id."""
         return self._derive_dek(version)
 
+    def outer_dek_for_version(self, version: bytes) -> bytes:
+        """
+        Derive the independent outer-layer key used by ``enc:v3:`` rows.
+
+        Different salt and info than the inner DEK — even if an attacker
+        recovers one key, the other layer still protects the value.
+        """
+        return HKDF(
+            algorithm=hashes.SHA256(),
+            length=DEK_BYTES,
+            salt=_SALT_OUTER,
+            info=b"dek-outer:" + version,
+        ).derive(self.kek)
+
     def wrap_active_dek(self) -> str:
         return self._wrap(self.dek, self.version)
 
@@ -427,16 +450,33 @@ def encrypt(plain: str | None) -> str | None:
     if plain == "":
         return ""
     ring = keyring()
-    nonce = secrets.token_bytes(NONCE_BYTES)      # unique nonce per operation
-    ct = AESGCM(ring.dek).encrypt(nonce, plain.encode("utf-8"), _AAD)
     version = ring.version
+    nonce = secrets.token_bytes(NONCE_BYTES)      # unique nonce per operation
+    inner = AESGCM(ring.dek).encrypt(nonce, plain.encode("utf-8"), _AAD)
+
+    if getattr(settings, "DOUBLE_ENCRYPTION", True):
+        # Two independent authenticated layers. The outer key is derived from
+        # the same KEK but with a different salt/info, and is never stored in
+        # the row — only the wrapped inner DEK is.
+        outer_nonce = secrets.token_bytes(NONCE_BYTES)
+        # The inner nonce must travel with the inner ciphertext, otherwise
+        # the second layer would be undecryptable.
+        inner_payload = nonce + inner
+        outer = AESGCM(ring.outer_dek_for_version(version)).encrypt(
+            outer_nonce, inner_payload, _AAD_OUTER_V3)
+        payload = outer_nonce + outer
+        prefix = PREFIX_V3
+    else:
+        payload = nonce + inner
+        prefix = PREFIX_V2
+
     return (
-        PREFIX_V2
+        prefix
         + base64.b64encode(version).decode("ascii")
         + ":"
         + ring.wrap_active_dek()
         + ":"
-        + base64.b64encode(nonce + ct).decode("ascii")
+        + base64.b64encode(payload).decode("ascii")
     )
 
 
@@ -451,6 +491,8 @@ def decrypt(token: str | None) -> str | None:
         return None
     if not isinstance(token, str):
         raise DecryptionError("Не удалось расшифровать поле")
+    if token.startswith(PREFIX_V3):
+        return _decrypt_v3(token)
     if token.startswith(PREFIX_V2):
         return _decrypt_v2(token)
     if token.startswith(PREFIX_V1):
@@ -460,6 +502,27 @@ def decrypt(token: str | None) -> str | None:
             raise DecryptionError("Не удалось расшифровать поле") from exc
     # plaintext rows (seeded reference data) are returned as-is
     return token
+
+
+def _decrypt_v3(token: str) -> str:
+    """Unwrap both AES-256-GCM layers of an ``enc:v3:`` token."""
+    try:
+        body = token[len(PREFIX_V3):]
+        version_b64, wrapped_b64, payload_b64 = body.split(":", 2)
+        version = base64.b64decode(version_b64)
+        ring = keyring()
+        try:
+            dek = ring.unwrap(wrapped_b64, version)
+        except Exception:  # noqa: BLE001
+            dek = ring.dek_for_version(version)
+        blob = base64.b64decode(payload_b64)
+        outer_nonce, outer_ct = blob[:NONCE_BYTES], blob[NONCE_BYTES:]
+        inner = AESGCM(ring.outer_dek_for_version(version)).decrypt(
+            outer_nonce, outer_ct, _AAD_OUTER_V3)
+        nonce, ct = inner[:NONCE_BYTES], inner[NONCE_BYTES:]
+        return AESGCM(dek).decrypt(nonce, ct, _AAD).decode("utf-8")
+    except Exception as exc:  # noqa: BLE001
+        raise DecryptionError("Не удалось расшифровать поле") from exc
 
 
 def _decrypt_v2(token: str) -> str:
@@ -484,13 +547,19 @@ def _decrypt_v2(token: str) -> str:
 
 def migrate_token(token: str | None) -> str | None:
     """
-    Re-encrypt a legacy ``enc:v1:`` token into the current envelope format.
+    Upgrade a token to the current envelope format (v1/v2 → v3/v2).
 
-    Returns the token unchanged if it is already current or is plaintext.
+    Transparent on save: old rows stay readable until they are touched, then
+    get rewritten with the stronger scheme. Plaintext values are untouched.
     """
-    if not token or not isinstance(token, str) or not token.startswith(PREFIX_V1):
+    if not token or not isinstance(token, str):
         return token
-    plain = _decrypt_legacy(token)
+    if token.startswith(PREFIX_V1):
+        plain = _decrypt_legacy(token)
+    elif token.startswith(PREFIX_V2):
+        plain = _decrypt_v2(token)
+    else:
+        return token
     return encrypt(plain)
 
 
