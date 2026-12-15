@@ -23,6 +23,7 @@ from django.shortcuts import redirect, render
 from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.cache import never_cache
+from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.debug import sensitive_post_parameters
 from django.views.decorators.http import require_http_methods
 
@@ -157,6 +158,10 @@ def login_view(request):
     return render(request, "accounts/register.html", {"form": form, "mode": "login"})
 
 
+# Logout is idempotent: an invalid/stale token must never turn into a 403,
+# let alone a permanent ban. Django's own admin logout is a plain GET for the
+# same reason. The POST-only method restriction is kept.
+@csrf_exempt
 @require_http_methods(["POST"])
 def logout_view(request):
     if request.user.is_authenticated:
@@ -313,6 +318,7 @@ def admin_login_view(request):
     return render(request, "accounts/admin_login.html", {"form": form})
 
 
+@csrf_exempt
 @require_http_methods(["POST"])
 def admin_logout_view(request):
     if request.user.is_authenticated:

@@ -361,17 +361,46 @@ class MTLSGateMiddleware:
 
 
 class BanningCsrfViewMiddleware(CsrfViewMiddleware):
-    """A forged or replayed CSRF token is a deliberate act — ban the caller."""
+    """
+    Ban on a forged/replayed CSRF token — but never punish a stale logout.
+
+    With ``CSRF_USE_SESSIONS=True`` a token dies with the session: a cached
+    admin tab, a 4-hour staff session cap or a logout in another tab all make
+    the next POST fail CSRF. Banning that permanently (IP + /24 + account)
+    locks the owner out of the whole site, which is exactly what happened on
+    2026-12-15. A CSRF failure is also not proof of an attack on its own, so
+    the ban is temporary and never touches the account.
+    """
+
+    _LOGOUT_PATHS = ("/account/logout/", "/account/admin-logout/")
+
+    def _origin_verified(self, request):
+        """
+        ``Origin: null`` means "no origin", not "hostile origin".
+
+        Sandboxed iframes, in-app browsers and some reverse proxies send the
+        literal string ``null``. Django treats it as a failed origin check,
+        which on 2026-12-15 banned the owner while pressing logout. Accept it
+        as "no signal": the CSRF token is still verified right afterwards and
+        with CSRF_USE_SESSIONS it is not readable by cross-site JavaScript.
+        """
+        if (request.META.get("HTTP_ORIGIN") or "").strip().lower() == "null":
+            return True
+        return super()._origin_verified(request)
 
     # Django 5.x names the hook ``_reject`` (there is no public ``reject``).
     # Overriding the wrong name silently disabled the ban.
     def _reject(self, request, reason):
-        try:
-            from core.bans import ban_request
+        if request.path not in self._LOGOUT_PATHS:
+            try:
+                from core.bans import ban_request
 
-            ban_request(request, "CSRF", f"CSRF failure: {reason}")
-        except Exception:  # noqa: BLE001
-            logger.exception("ban after CSRF failure failed")
+                ban_request(
+                    request, "CSRF", f"CSRF failure: {reason}",
+                    permanent=False, subnet=False,
+                )
+            except Exception:  # noqa: BLE001
+                logger.exception("ban after CSRF failure failed")
         return super()._reject(request, reason)
 
 

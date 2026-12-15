@@ -454,6 +454,46 @@ check(63, "CF-Connecting-IP не доверяется напрямую",
       client_ip(spoof_cf) == "203.0.113.5", client_ip(spoof_cf))
 reset_state()
 
+# Регрессия 2026-12-15: устаревший CSRF-токен на кнопке «Выйти» не должен
+# превращаться в 403 и бан владельца.
+_stale = Client(REMOTE_ADDR=IP_PUBLIC, enforce_csrf_checks=True)
+_stale.force_login(get_owner())
+r = _stale.post("/account/admin-logout/")
+check(64, "выход из панели с устаревшим CSRF не банит",
+      r.status_code == 302 and not is_banned("ip", IP_PUBLIC),
+      f"HTTP {r.status_code}")
+reset_state()
+
+_stale = Client(REMOTE_ADDR=IP_PUBLIC, enforce_csrf_checks=True)
+_stale.force_login(get_owner())
+r = _stale.post("/account/logout/")
+check(65, "выход из кабинета с устаревшим CSRF не банит",
+      r.status_code == 302 and not is_banned("ip", IP_PUBLIC),
+      f"HTTP {r.status_code}")
+reset_state()
+
+# Регрессия 2026-12-15: Origin: null из iframe/встроенного браузера не должен
+# банить при корректном CSRF-токене.
+_null = Client(REMOTE_ADDR=IP_PUBLIC, enforce_csrf_checks=True)
+_null.get("/account/login/")
+_token = _null.session.get("_csrftoken", "")
+r = _null.post("/account/login/",
+               {"email": "x@example.com", "password": "wrong",
+                "csrfmiddlewaretoken": _token},
+               HTTP_ORIGIN="null")
+check(66, "Origin: null с валидным токеном не банит",
+      r.status_code != 403 and not is_banned("ip", IP_PUBLIC),
+      f"HTTP {r.status_code}")
+reset_state()
+
+_null = Client(REMOTE_ADDR=IP_PUBLIC, enforce_csrf_checks=True)
+r = _null.post("/account/login/",
+               {"email": "x@example.com", "password": "wrong"},
+               HTTP_ORIGIN="null")
+check(67, "Origin: null без токена всё ещё отклоняется",
+      r.status_code == 403, f"HTTP {r.status_code}")
+reset_state()
+
 failed = [x for x in results if not x[2]]
 print(f"\nИТОГО: {len(results) - len(failed)}/{len(results)} проверок пройдено")
 if failed:
