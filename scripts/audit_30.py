@@ -575,6 +575,42 @@ check(78, "API принимает только безопасные методы
       r.status_code == 405, f"HTTP {r.status_code}")
 reset_state()
 
+# Смена устройства завершает сессию, но не банит аккаунт администратора.
+_fp = Client(REMOTE_ADDR=IP_PUBLIC, HTTP_USER_AGENT="DesktopBrowser/1.0")
+_fp.force_login(get_owner())
+_fp.get("/control-tower-7f3a/dashboard/")
+r = _fp.get("/control-tower-7f3a/dashboard/", HTTP_USER_AGENT="PhoneBrowser/2.0")
+check(79, "несовпадение отпечатка не банит аккаунт",
+      r.status_code == 302 and not is_banned("ip", IP_PUBLIC),
+      f"HTTP {r.status_code}, ip_banned={bool(is_banned('ip', IP_PUBLIC))}")
+reset_state()
+
+# Бан аккаунта по числовому id, когда email не индуцируется слепым индексом.
+_panel, _owner = make_client("owner", IP_PUBLIC)
+_victim = User.objects.create_user(email="id-ban@example.com", nickname="ID", password="Str0ng-Pass-123!")
+r = _panel.post("/control-tower-7f3a/bans/new/",
+                {"scope": "user", "value": f"id:{_victim.pk}",
+                 "reason": "audit id", "duration": "1"})
+_victim.refresh_from_db()
+check(80, "бан по id: гостя работает",
+      r.status_code == 302 and _victim.is_banned,
+      f"HTTP {r.status_code}, banned={_victim.is_banned}")
+_victim.delete()
+reset_state()
+
+# Забаненный видит причину блокировки.
+_ip = "198.51.100.234"
+from core.bans import ban  # noqa: E402
+
+ban("ip", _ip, "942100: тестовый SQLi", request=None, permanent=False, hours=1)
+_banned_client = Client(REMOTE_ADDR=_ip)
+r = _banned_client.get("/")
+_page = r.content.decode("utf-8", "replace")
+check(81, "забаненному показывается причина",
+      r.status_code == 403 and "942100" in _page and "Причина" in _page,
+      f"HTTP {r.status_code}")
+reset_state()
+
 failed = [x for x in results if not x[2]]
 print(f"\nИТОГО: {len(results) - len(failed)}/{len(results)} проверок пройдено")
 if failed:

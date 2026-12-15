@@ -68,7 +68,7 @@ def register_view(request):
         from core.middleware import banned_response
 
         if honeypot_hit(request):
-            return banned_response()
+            return banned_response(request)
         limit = int(getattr(settings, "RATE_LIMIT_REGISTER", 5))
         if not rate_limit(_rate_key("reg", request), limit, 3600):
             messages.error(request, "Слишком много попыток регистрации. Попробуйте позже.")
@@ -153,7 +153,7 @@ def login_view(request):
                 getattr(settings, "AUTH_FAIL_PERMANENT_BAN", 12),
                 "Guest login brute force",
             ):
-                return banned_response()
+                return banned_response(request)
             messages.error(request, "Неверный email или пароль, либо аккаунт временно заблокирован.")
     return render(request, "accounts/register.html", {"form": form, "mode": "login"})
 
@@ -254,7 +254,7 @@ def admin_login_view(request):
 
             if register_failure(request, "admin-login", 3, 6,
                                 "Admin login brute force"):
-                return banned_response()
+                return banned_response(request)
             messages.error(request, "Доступ запрещён.")
         elif not user.is_staff or not user.is_active:
             _audit("admin_login_denied_not_staff", request, details=email[:60])
@@ -280,7 +280,7 @@ def admin_login_view(request):
 
                     if register_failure(request, "admin-totp", 3, 6,
                                         "Admin second-factor brute force", user=user):
-                        return banned_response()
+                        return banned_response(request)
                     messages.error(
                         request,
                         "Неверный код. Введите код из приложения или один из "

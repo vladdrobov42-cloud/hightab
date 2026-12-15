@@ -230,7 +230,7 @@ def contacts(request):
         from core.middleware import banned_response
 
         if honeypot_hit(request):
-            return banned_response()
+            return banned_response(request)
         if not _rate_ok("contact", request, settings.RATE_LIMIT_CONTACT, 900):
             audit("contact_rate_limited", ip=client_ip(request))
             messages.error(request, "Слишком много сообщений. Попробуйте через 15 минут.")

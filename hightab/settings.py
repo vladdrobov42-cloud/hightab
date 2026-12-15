@@ -428,6 +428,9 @@ SESSION_ENGINE = "django.contrib.sessions.backends.db"
 # session hardening (device fingerprint + global revocation)
 # --------------------------------------------------------------------------
 SESSION_BIND_DEVICE = env_bool("SESSION_BIND_DEVICE", True)
+# Mismatch terminates the session; banning the account here used to lock the
+# owner out when they opened the panel from a phone. Opt-in, IP-only, temporary.
+BAN_ON_SESSION_MISMATCH = env_bool("BAN_ON_SESSION_MISMATCH", False)
 SESSION_FINGERPRINT_FIELDS = ("user_agent_hash", "accept_language", "ip_octet")
 SESSION_REVOKE_ON_PASSWORD_CHANGE = env_bool("SESSION_REVOKE_ON_PASSWORD_CHANGE", True)
 

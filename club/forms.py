@@ -126,7 +126,7 @@ class ManualBanForm(forms.Form):
     scope = forms.ChoiceField(label="Тип", choices=SCOPES)
     value = forms.CharField(
         label="IP / подсеть / email", max_length=120,
-        widget=forms.TextInput(attrs={"placeholder": "198.51.100.7, 10.0.0.0/24 или guest@mail.com"}),
+        widget=forms.TextInput(attrs={"placeholder": "198.51.100.7, 10.0.0.0/24, guest@mail.com или id:12"}),
     )
     reason = forms.CharField(
         label="Причина", max_length=200,
@@ -155,10 +155,20 @@ class ManualBanForm(forms.Form):
         if data.get("scope") == "user" and not self.errors.get("value"):
             from accounts.models import User
 
-            email = data.get("value", "")
-            user = User.objects.get_by_email(email)
+            raw = data.get("value", "").strip()
+            user = None
+            if raw.lower().startswith("id:"):
+                # Numeric id is a reliable fallback when the blind index of
+                # an old row cannot be resolved from the typed address.
+                # NOTE: '#' cannot be used — the WAF treats it as an SQL
+                # inline-comment payload in the POST body.
+                pk = raw[3:].strip()
+                if pk.isdigit():
+                    user = User.objects.filter(pk=int(pk)).first()
             if user is None:
-                self.add_error("value", "Аккаунт с таким email не найден")
+                user = User.objects.get_by_email(raw)
+            if user is None:
+                self.add_error("value", "Аккаунт не найден: укажите email или #id гостя")
             else:
                 self.target_user = user
                 data["value"] = str(user.pk)

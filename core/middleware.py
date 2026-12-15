@@ -148,13 +148,66 @@ def client_ip(request) -> str:
     return remote
 
 
-def banned_response() -> HttpResponseForbidden:
-    """Uniform, information-free answer for a banned caller."""
-    return HttpResponseForbidden(
-        "Доступ заблокирован службой безопасности. "
-        "Если это ошибка — обратитесь в поддержку.",
-        content_type="text/plain; charset=utf-8",
+def banned_response(request=None) -> HttpResponseForbidden:
+    """
+    Explain to the banned visitor *why* access was denied.
+
+    The operator asked for a visible reason. Only the reason, scope and expiry
+    are shown — no internal IDs, HMAC keys or other detection details.
+    """
+    from django.utils.html import escape
+
+    reason, scope, expires = "", "", ""
+    try:
+        from core.bans import is_banned
+
+        ip = client_ip(request) if request is not None else ""
+        rows = []
+        if ip:
+            for scope_name, value in (("ip", ip), ("subnet", subnet_of(ip))):
+                row = is_banned(scope_name, value)
+                if row is not None:
+                    rows.append(row)
+        user = getattr(request, "user", None)
+        if user is not None and getattr(user, "is_authenticated", False):
+            row = is_banned("user", str(user.pk))
+            if row is not None:
+                rows.append(row)
+        if rows:
+            row = rows[0]
+            reason = row.reason or ""
+            scope = row.get_scope_display()
+            expires = (
+                row.expires_at.strftime("%d.%m.%Y %H:%M")
+                if row.expires_at else "бессрочно"
+            )
+        elif user is not None and getattr(user, "is_banned", False):
+            reason = getattr(user, "ban_reason", "") or ""
+            scope = "Аккаунт"
+            expires = "уточните у администратора"
+    except Exception:  # noqa: BLE001 - never escalate a ban lookup
+        pass
+
+    contact = escape(getattr(settings, "SUPPORT_EMAIL", ""))
+    html = (
+        "<!doctype html><html lang=\"ru\"><head><meta charset=\"utf-8\">"
+        "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
+        "<title>Доступ заблокирован — HIGHTAB</title>"
+        "<style>body{font-family:system-ui,sans-serif;background:#0e1116;color:#e8edf4;"
+        "margin:0;padding:8vh 20px;text-align:center}.card{max-width:560px;margin:auto;"
+        "background:#151b23;border:1px solid #2a3441;border-radius:16px;padding:32px}"
+        "h1{font-size:22px;margin:0 0 14px}dt{color:#8996a8;font-size:13px;margin-top:14px}"
+        "dd{margin:4px 0 0;font-size:15px;word-break:break-word}a{color:#6cc7ff}"
+        "</style></head><body><div class=\"card\"><h1>Доступ заблокирован службой безопасности</h1>"
+        "<p>Ваш запрос отклонён системой защиты сайта.</p><dl>"
+        f"<dt>Причина</dt><dd>{escape(reason) if reason else 'причина не указана'}</dd>"
+        f"<dt>Объект блокировки</dt><dd>{escape(scope) if scope else '—'}</dd>"
+        f"<dt>Срок до</dt><dd>{escape(expires) if expires else '—'}</dd>"
+        "</dl><p style=\"margin-top:26px;font-size:13px;color:#8996a8\">"
+        f"Если считаете, что это ошибка — напишите на <a href=\"mailto:{contact}\">{contact}</a>."
+        "</p></div></body></html>"
     )
+    return HttpResponseForbidden(html, content_type="text/html; charset=utf-8")
 
 
 # ===========================================================================
@@ -233,16 +286,16 @@ class BanGateMiddleware:
                 active.save(update_fields=["hits"])
             except Exception:  # noqa: BLE001
                 pass
-            return banned_response()
+            return banned_response(request)
 
         path = request.path
         if any(p in path for p in _SUSPICIOUS_PATHS):
             ban_request(request, "RECON", f"Probe of {path[:80]}")
-            return banned_response()
+            return banned_response(request)
 
         if request.method.upper() in _HOSTILE_METHODS:
             ban_request(request, "METHOD", f"Method {request.method[:16]}")
-            return banned_response()
+            return banned_response(request)
 
         if path not in ("/healthz/", "/robots.txt") and not path.startswith("/static/"):
             per_ip = int(getattr(settings, "RATE_LIMIT_GLOBAL_IP", 300) or 0)
@@ -250,11 +303,11 @@ class BanGateMiddleware:
             if per_ip and not rate_limit(f"flood:ip:{ip}", per_ip, 60):
                 ban_request(request, "FLOOD", f"{per_ip}+ requests/minute",
                             permanent=False, subnet=False)
-                return banned_response()
+                return banned_response(request)
             if per_net and not rate_limit(f"flood:net:{subnet_of(ip)}", per_net, 60):
                 ban_request(request, "FLOOD", f"{per_net}+ requests/minute from subnet",
                             permanent=False, subnet=True)
-                return banned_response()
+                return banned_response(request)
 
         response = self.get_response(request)
 
@@ -300,7 +353,7 @@ class HostGuardMiddleware:
             from core.bans import ban_request
 
             ban_request(request, "HOST", "Disallowed Host header")
-            return banned_response()
+            return banned_response(request)
         return self.get_response(request)
 
 
@@ -367,7 +420,7 @@ class BannedUserGateMiddleware:
                     request.session.flush()
                 except Exception:  # noqa: BLE001
                     logger.exception("could not flush banned session")
-                return banned_response()
+                return banned_response(request)
         return self.get_response(request)
 
 
@@ -400,7 +453,7 @@ class MTLSGateMiddleware:
             from core.bans import ban_request
 
             ban_request(request, "MTLS", "Client certificate missing or untrusted")
-            return banned_response()
+            return banned_response(request)
         return self.get_response(request)
 
 
@@ -680,7 +733,7 @@ class WAFMiddleware:
             )
         except Exception:  # noqa: BLE001
             logger.exception("ban after WAF block failed")
-        return banned_response()
+        return banned_response(request)
 
 
 # ===========================================================================
@@ -838,14 +891,19 @@ class SessionHardeningMiddleware:
                 if not _fingerprint_matches(stored, fingerprint):
                     logger.warning("session fingerprint mismatch — terminating")
                     _audit(request, "session_fingerprint_mismatch", actor=user.email)
-                    try:
-                        from core.bans import ban_request
+                    # A changed UA/language is normal when the owner switches
+                    # device or opens the panel in an embedded browser. Kill
+                    # the session, never ban the account — that locked the
+                    # owner out of the very panel used to lift bans.
+                    if getattr(settings, "BAN_ON_SESSION_MISMATCH", False):
+                        try:
+                            from core.bans import ban_request
 
-                        ban_request(request, "SESSION-HIJACK",
-                                    "Session used from a different device",
-                                    user=user, permanent=True, subnet=False)
-                    except Exception:  # noqa: BLE001
-                        logger.exception("ban after session hijack failed")
+                            ban_request(request, "SESSION-HIJACK",
+                                        "Session used from a different device",
+                                        user=None, permanent=False, subnet=False)
+                        except Exception:  # noqa: BLE001
+                            logger.exception("ban after session hijack failed")
                     session.flush()
                     messages.error(request, "Сессия завершена: устройство изменилось.")
                     return redirect("club:home")
@@ -1053,14 +1111,14 @@ class AdminGateMiddleware:
                 logger.warning("admin rate-limit hit ip=%s", ip)
                 ban_request(request, "ADMIN-FLOOD", "Admin panel flood",
                             permanent=False, subnet=False)
-                return banned_response()
+                return banned_response(request)
 
             allow = getattr(settings, "ADMIN_IP_ALLOWLIST", [])
             if allow and ip not in allow:
                 logger.warning("admin ip blocked ip=%s path=%s", ip, path)
                 ban_request(request, "ADMIN-IP", "Admin panel from a foreign IP",
                             permanent=False, subnet=False)
-                return banned_response()
+                return banned_response(request)
 
             if not request.user.is_authenticated:
                 messages.info(request, "Требуется вход администратора")
@@ -1069,7 +1127,7 @@ class AdminGateMiddleware:
                 logger.warning("admin access denied user=%s ip=%s", request.user.pk, ip)
                 ban_request(request, "ADMIN-ROLE", "Non-staff access to admin panel",
                             user=request.user, permanent=True, subnet=False)
-                return banned_response()
+                return banned_response(request)
 
             # Мутирующие запросы считаем отдельно: листать список — дешево,
             # а массовое удаление или выгрузка всей базы — нет.
@@ -1091,5 +1149,5 @@ class AdminGateMiddleware:
                     ban_request(request, "ADMIN-WRITE",
                                 f"More than {limit} writes/minute",
                                 user=request.user, permanent=False, subnet=False)
-                    return banned_response()
+                    return banned_response(request)
         return self.get_response(request)

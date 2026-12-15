@@ -448,7 +448,7 @@ def mfa_challenge_view(request):
                 if _mfa_brute_ban(request, user, "recovery"):
                     from core.middleware import banned_response
 
-                    return banned_response()
+                    return banned_response(request)
                 messages.error(request, "Код восстановления неверен или уже использован.")
             else:
                 totp = TOTPSecret.objects.filter(user=user, confirmed=True).first()
@@ -459,7 +459,7 @@ def mfa_challenge_view(request):
                 if _mfa_brute_ban(request, user, "totp"):
                     from core.middleware import banned_response
 
-                    return banned_response()
+                    return banned_response(request)
                 messages.error(request, "Неверный код подтверждения.")
 
     return render(request, "accounts/mfa_challenge.html", {"form": form, "user": user})
