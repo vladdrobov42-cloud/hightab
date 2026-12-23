@@ -233,7 +233,7 @@ if DATABASE_URL and (
     )
     DATABASE_URL = ""
 
-if DATABASE_URL:
+if DATABASE_URL and not DATABASE_URL.startswith("sqlite"):
     import urllib.parse as up
 
     url = up.urlparse(DATABASE_URL)
@@ -275,6 +275,17 @@ if DATABASE_URL:
             "PORT": str(url.port or 5432),
             "CONN_MAX_AGE": 60,
             "OPTIONS": _db_options,
+        }
+    }
+elif DATABASE_URL:
+    # sqlite:///... is accepted only for local/CI throwaway runs; production
+    # always points DATABASE_URL at the Supabase Postgres session pooler.
+    import urllib.parse as up
+
+    DATABASES = {
+        "default": {
+            "ENGINE": "django.db.backends.sqlite3",
+            "NAME": BASE_DIR / (up.urlparse(DATABASE_URL).path.lstrip("/") or "ci.sqlite3"),
         }
     }
 else:
