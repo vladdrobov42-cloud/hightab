@@ -729,7 +729,10 @@ CSP_BASE_DIRECTIVES = {
     "object-src": ["'none'"],
     "frame-ancestors": ["'none'"],
     "form-action": ["'self'"],
-    "script-src": ["'self'"],
+    # CyberPassport / Weedooo Web SDK: подтверждение установки на домене.
+    # Скрипт подключён с SRI sha384, crossorigin=anonymous, defer и не трогает
+    # cookie/формы; допуск только на этот конкретный источник, не на wildcard.
+    "script-src": ["'self'", "https://weedooo.ru"],
     "style-src": ["'self'", "https://fonts.googleapis.com"],
     # Инлайновые атрибуты style="..." не подпадают под nonce: CSP3 проверяет
     # их отдельным направлением style-src-attr. Без этого браузер молча
@@ -739,7 +742,7 @@ CSP_BASE_DIRECTIVES = {
     "style-src-attr": ["'unsafe-inline'"],
     "font-src": ["'self'", "https://fonts.gstatic.com", "data:"],
     "img-src": ["'self'", "data:"],
-    "connect-src": ["'self'"],
+    "connect-src": ["'self'", "https://weedooo.ru"],
     "manifest-src": ["'self'"],
     "worker-src": ["'self'"],
     "media-src": ["'self'"],
