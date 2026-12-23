@@ -38,10 +38,10 @@ services:
       - key: SECURE_PROXY_SSL_HEADER
         value: "HTTP_X_FORWARDED_PROTO,https"
       # Host header — часть входа в приложение. "^" здесь был бы подарком
-      # для host-header injection, поэтому пускаем только домены Render.
-      # При подключении своего домена добавь его в этот список.
+      # для host-header injection, поэтому пускаем только явно перечисленные
+      # домены: боевой Render + купленный домен hightab-club.xyz.
       - key: ALLOWED_HOSTS
-        value: "hightab.onrender.com,.onrender.com,localhost,127.0.0.1"
+        value: "hightab-club.xyz,www.hightab-club.xyz,hightab.onrender.com,.onrender.com,localhost,127.0.0.1"
       # Edge Render добавляет адрес клиента в X-Forwarded-For; application
       # читает его справа, поэтому подделка первого элемента не работает.
       - key: TRUST_PROXY_HEADERS
@@ -53,7 +53,10 @@ services:
       - key: PUBLIC_HOST
         sync: false          # например: hightab.onrender.com
       - key: CSRF_TRUSTED_ORIGINS
-        sync: false          # например: https://hightab.onrender.com
+        sync: false          # https://hightab-club.xyz,https://www.hightab-club.xyz,https://hightab.onrender.com
+      # Токен подтверждения владения для /.well-known/cyberpassport-verification.txt
+      - key: CYBERPASSPORT_VERIFICATION
+        sync: false
 
       # ---- секреты: задать один раз, не перегенерировать ----
       - key: DJANGO_SECRET_KEY
