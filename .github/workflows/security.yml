@@ -185,6 +185,11 @@ jobs:
             curl -sf http://127.0.0.1:8000/healthz/ && break || sleep 1
           done
 
+      - name: Public security header & endpoint check
+        env:
+          PUBLIC_URL: "http://127.0.0.1:8000"
+        run: python deploy/public-check.py
+
       - name: ZAP baseline scan
         uses: zaproxy/action-baseline@v0.12.0
         with:

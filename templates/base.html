@@ -6,8 +6,7 @@
   <title>{% block title %}HIGHTAB — компьютерный клуб{% endblock %}</title>
   <meta name="description" content="{% block description %}HIGHTAB — компьютерный клуб: 64 места, RTX 40-серии, 240Hz, VIP-комнаты. Онлайн-бронирование и карта гостя.{% endblock %}" />
   <meta name="theme-color" content="#0a0a0b" />
-  <meta name="csrf-token" content="{{ csrf_token }}" />
-  <meta name="referrer" content="strict-origin-when-cross-origin" />
+  <meta name="referrer" content="no-referrer" />
   <meta name="format-detection" content="telephone=no" />
   <meta property="og:title" content="HIGHTAB — компьютерный клуб" />
   <meta property="og:type" content="website" />
@@ -15,7 +14,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Oswald:wght@400;500;600;700&family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="{% static 'css/site.css' %}" />
+  <link rel="stylesheet" href="{% static 'css/site.css' %}" {% sri 'css/site.css' %} />
   <link rel="icon" href="{% static 'img/favicon.svg' %}" type="image/svg+xml" />
   <link rel="alternate icon" href="{% static 'img/favicon.ico' %}" sizes="any" />
   <link rel="apple-touch-icon" href="{% static 'img/apple-touch-icon.png' %}" />
@@ -111,7 +110,7 @@
   </div>
 </footer>
 
-<script src="{% static 'js/site.js' %}" defer></script>
+<script src="{% static 'js/site.js' %}" defer {% sri 'js/site.js' %}></script>
 {% block scripts %}{% endblock %}
 </body>
 </html>

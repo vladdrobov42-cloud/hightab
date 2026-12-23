@@ -1,0 +1,41 @@
+# HIGHTAB — AppArmor profile (confinement for the gunicorn container process).
+# Install: sudo cp deploy/hightab.apparmor /etc/apparmor.d/hightab && sudo aa-enforce hightab
+#include <tunables/global>
+
+profile hightab /usr/local/bin/python3.12 flags=(attach_disconnected,mediate_deleted) {
+  #include <abstractions/base>
+  #include <abstractions/python>
+  #include <abstractions/nameservice>
+  #include <abstractions/ssl_certs>
+
+  /app/** r,
+  /app/var/** rwk,
+  /app/staticfiles/** r,
+  /app/entrypoint.sh rix,
+
+  # Python / system libraries
+  /usr/local/lib/** r,
+  /usr/lib/** r,
+  /lib/** r,
+  /etc/ssl/** r,
+  /etc/hosts r,
+  /etc/resolv.conf r,
+  /etc/localtime r,
+  /proc/sys/kernel/random/uuid r,
+  /dev/urandom r,
+  /dev/null rw,
+
+  # Network: HTTP to the proxy, DNS, TLS to Supabase
+  network inet stream,
+  network inet6 stream,
+  network inet dgram,
+  network inet6 dgram,
+
+  # Deny writes to code/config/static and shell escapes
+  deny /app/{core,accounts,club,hightab,static,scripts,staticfiles}/** w,
+  deny /app/*.{py,sh,yaml,toml,json,txt} w,
+  deny /bin/** x,
+  deny /usr/bin/** x,
+  deny /sbin/** x,
+  deny /usr/sbin/** x,
+}

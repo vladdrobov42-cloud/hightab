@@ -795,6 +795,12 @@ def _build_csp(nonce: str) -> str:
             if getattr(settings, "CSP_ENABLE_UPGRADE", True):
                 parts.append(name)
             continue
+        if name == "require-trusted-types-for":
+            parts.append(f"{name} 'script'")
+            continue
+        if name == "trusted-types":
+            parts.append("trusted-types default")
+            continue
         vals = list(values)
         if name in {"script-src", "style-src"}:
             vals = [v for v in vals if v != "'unsafe-inline'"]

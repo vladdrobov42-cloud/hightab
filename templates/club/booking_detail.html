@@ -32,7 +32,7 @@
     <div class="panel__btns" style="margin-top:28px">
       <a href="{% url 'accounts:account' %}" class="btn btn--line">В личный кабинет</a>
       {% if booking.status == 'pending' or booking.status == 'confirmed' %}
-        <form method="post" action="{% url 'club:booking_cancel' booking.code %}" onsubmit="return confirm('Отменить бронь {{ booking.code }}?')">
+        <form method="post" action="{% url 'club:booking_cancel' booking.code %}" data-confirm="Отменить бронь {{ booking.code }}?">
           {% csrf_token %}
           <button type="submit" class="btn btn--ghost btn--danger">Отменить бронь</button>
         </form>

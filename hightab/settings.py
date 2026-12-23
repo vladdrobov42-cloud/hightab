@@ -180,6 +180,9 @@ TEMPLATES = [
                 "core.context_processors.last_account",
                 "core.context_processors.panel_context",
             ],
+            # SRI: {% sri 'js/site.js' %} available in every template without
+            # repeating {% load sri %}; hashes local static assets at runtime.
+            "builtins": ["core.templatetags.sri"],
         },
     },
 ]
@@ -708,7 +711,7 @@ PERMISSIONS_POLICY = (
 # fresh nonce can be embedded. The base policy lives here.
 CSP_BASE_DIRECTIVES = {
     "default-src": ["'self'"],
-    "base-uri": ["'self'"],
+    "base-uri": ["'none'"],
     "object-src": ["'none'"],
     "frame-ancestors": ["'none'"],
     "form-action": ["'self'"],
@@ -726,6 +729,11 @@ CSP_BASE_DIRECTIVES = {
     "manifest-src": ["'self'"],
     "worker-src": ["'self'"],
     "media-src": ["'self'"],
+    # CSP Level 3: DOM XSS sinks (innerHTML, eval, insertAdjacentHTML, ...)
+    # are blocked unless the code opts into a Trusted Type. All site JS uses
+    # textContent / createElement / DocumentFragment exclusively.
+    "require-trusted-types-for": [],
+    "trusted-types": [],
     "upgrade-insecure-requests": [],
 }
 # Only enabled when the page really is served over HTTPS; a browser would

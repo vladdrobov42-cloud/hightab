@@ -17,6 +17,7 @@
     <div class="cab-layout">
       <div>
         <div class="form-card">
+          {% csrf_token %}
           <h2 class="form-card__title">Создание ключа</h2>
           <label class="f">
             <span>Название устройства</span>
@@ -71,8 +72,8 @@
     return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
   }
   function csrf() {
-    var m = document.querySelector('meta[name="csrf-token"]');
-    return m ? m.getAttribute('content') : '';
+    var input = document.querySelector('input[name="csrfmiddlewaretoken"]');
+    return input ? input.value : '';
   }
 
   btn.addEventListener('click', function () {

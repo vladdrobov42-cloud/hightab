@@ -36,25 +36,34 @@
   });
   updatePrice();
 
+  /* Trusted Types compliant: build text nodes, never assign HTML strings */
+  function setMessage(text) {
+    if (!slotList) return;
+    while (slotList.firstChild) slotList.removeChild(slotList.firstChild);
+    var span = document.createElement('span');
+    span.className = 'muted';
+    span.textContent = text;
+    slotList.appendChild(span);
+  }
+
   function renderSlots(busy, seats) {
     if (!slotList) return;
-    slotList.innerHTML = '';
+    if (!seats.length) { setMessage('Нет данных'); return; }
+    while (slotList.firstChild) slotList.removeChild(slotList.firstChild);
     var hours = [];
     for (var h = 10; h < 24; h++) hours.push(h);
     var busyHours = busy
       .filter(function (b) { return String(b.seat) === String(seat.value); })
       .map(function (b) { return parseInt(b.start, 10); });
 
+    var frag = document.createDocumentFragment();
     hours.forEach(function (h) {
       var chip = document.createElement('span');
       chip.className = 'slot' + (busyHours.indexOf(h) !== -1 ? ' busy' : '');
       chip.textContent = (h < 10 ? '0' : '') + h + ':00';
-      slotList.appendChild(chip);
+      frag.appendChild(chip);
     });
-
-    if (!seats.length) {
-      slotList.innerHTML = '<span class="muted">Нет данных</span>';
-    }
+    slotList.appendChild(frag);
   }
 
   function loadSlots() {
@@ -64,9 +73,7 @@
     fetch(url, { headers: { 'Accept': 'application/json' }, credentials: 'same-origin' })
       .then(function (r) { return r.ok ? r.json() : Promise.reject(r.status); })
       .then(function (data) { renderSlots(data.busy || [], data.seats || []); })
-      .catch(function () {
-        if (slotList) slotList.innerHTML = '<span class="muted">Не удалось загрузить слоты</span>';
-      });
+      .catch(function () { setMessage('Не удалось загрузить слоты'); });
   }
 
   [seat, date].forEach(function (el) {

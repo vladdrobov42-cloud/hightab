@@ -38,7 +38,7 @@
               <div class="brow__act">
                 <a href="{% url 'club:booking_detail' b.code %}" class="btn btn--mini btn--line">Открыть</a>
                 {% if b.status == 'pending' or b.status == 'confirmed' %}
-                  <form method="post" action="{% url 'club:booking_cancel' b.code %}" onsubmit="return confirm('Отменить бронь?')">
+                  <form method="post" action="{% url 'club:booking_cancel' b.code %}" data-confirm="Отменить бронь?">
                     {% csrf_token %}<button class="btn btn--mini btn--ghost btn--danger">Отмена</button>
                   </form>
                 {% endif %}

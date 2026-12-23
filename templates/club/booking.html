@@ -104,5 +104,5 @@
 {% endblock %}
 
 {% block scripts %}
-{% if not requires_login %}<script src="{% static 'js/booking.js' %}" defer></script>{% endif %}
+{% if not requires_login %}<script src="{% static 'js/booking.js' %}" defer {% sri 'js/booking.js' %}></script>{% endif %}
 {% endblock %}

@@ -1,0 +1,11 @@
+[Unit]
+Description=Daily HIGHTAB encrypted backup and retention prune
+
+[Timer]
+OnCalendar=daily
+RandomizedDelaySec=15min
+Persistent=true
+Unit=hightab-retention.service
+
+[Install]
+WantedBy=timers.target

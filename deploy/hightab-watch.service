@@ -1,0 +1,17 @@
+[Unit]
+Description=HIGHTAB public endpoint & security header monitor
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=hightab
+WorkingDirectory=/app
+EnvironmentFile=/etc/hightab/hightab.env
+ExecStart=/usr/local/bin/python3.12 /app/deploy/public-check.py
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=hightab-watch

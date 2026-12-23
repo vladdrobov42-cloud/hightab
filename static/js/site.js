@@ -2,6 +2,15 @@
 (function () {
   'use strict';
 
+  /* CSP-safe submit confirmation: no inline onsubmit handlers in HTML.
+     Any form with data-confirm="..." asks before being submitted. */
+  document.addEventListener('submit', function (e) {
+    var form = e.target;
+    if (!form || !form.getAttribute) return;
+    var msg = form.getAttribute('data-confirm');
+    if (msg && !window.confirm(msg)) e.preventDefault();
+  });
+
   /* header shadow on scroll */
   var hdr = document.getElementById('hdr');
   if (hdr) {

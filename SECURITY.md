@@ -95,11 +95,16 @@ placeholder-значение в примере, реальных секрето�
 - **WAF** — сигнатуры SQLi, XSS, path traversal, RCE, SSRF, JNDI,
   prototype pollution. Проверяются query, тело, заголовки; `Referer`
   исключён осознанно (иначе ломались бы обычные формы).
-- **CSP без `unsafe-inline`**, nonce на каждый запрос; HSTS с preload,
+- **CSP Level 3 без `unsafe-inline` в скриптах**, nonce на каждый запрос,
+  `base-uri 'none'`, `require-trusted-types-for 'script'` и `trusted-types default`
+  (DOM-XSS приёмники `innerHTML`/`eval` заблокированы браузером); HSTS с preload,
   `X-Frame-Options: DENY`, `nosniff`, COOP/COEP/CORP, Permissions-Policy.
+- **SRI `sha384`** на всех локальных JS/CSS (`{% sri %}`) — подмена статики
+  на CDN/прокси не пройдёт.
 - **CSRF** — токен на всех POST, включая быстрые действия в панели. Токен
   живёт в серверной сессии (`CSRF_USE_SESSIONS=True`), а не в cookie, доступной
-  JavaScript; мета-тег и скрытые поля берут его из сессии.
+  JavaScript; скрытые поля и passkey-церемония берут его из сессии. Мета-тег
+  `csrf-token` удалён, inline-обработчиков `onsubmit=` в шаблонах нет.
 - **Реплей second factor** — счётчик TOTP и одноразовые коды восстановления
   обновляются под `SELECT … FOR UPDATE`: параллельные запросы не могут
   дважды принять один и тот же код.
@@ -138,7 +143,12 @@ placeholder-значение в примере, реальных секрето�
   (`.github/dependabot.yml`);
 - **Secret scanning** — gitleaks на каждый push;
 - **Django deployment checks** — `manage.py check --deploy`;
-- **DAST** — OWASP ZAP baseline против поднятого приложения.
+- **DAST** — OWASP ZAP baseline и `deploy/public-check.py` (живые заголовки,
+  SRI, `security.txt`, `robots.txt`, `/healthz/`) против поднятого приложения.
+
+Примеры инфраструктурной защиты для собственного сервера (nftables, nginx,
+AppArmor, systemd, SIEM-наблюдение) лежат в `deploy/`; мониторинг боевого
+домена: `PUBLIC_URL=https://hightab.onrender.com python deploy/public-check.py`.
 
 ## 8. Чего здесь нет и почему
 
