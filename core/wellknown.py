@@ -50,6 +50,23 @@ def security_txt(request):
 
 
 @require_GET
+@cache_control(no_store=True)
+def cyberpassport_txt(request):
+    """
+    Подтверждение владения доменом для CyberPassport.
+
+    Точное содержимое выдаётся сервисом при проверке и задаётся переменной
+    CYBERPASSPORT_VERIFICATION (например, ``cp-verification=<токен>`` или
+    просто токен — как указано в задании). Пока переменная не задана,
+    отдаём 404: выдуманный файл подтверждения хуже, чем его отсутствие.
+    """
+    token = (getattr(settings, "CYBERPASSPORT_VERIFICATION", "") or "").strip()
+    if not token:
+        return HttpResponse("not found", status=404, content_type="text/plain; charset=utf-8")
+    return HttpResponse(token, content_type="text/plain; charset=utf-8")
+
+
+@require_GET
 def robots_txt(request):
     """
     Закрыть от индексации всё, что не для поисковиков.

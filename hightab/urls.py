@@ -6,7 +6,7 @@ import hightab.admin_site  # noqa: F401  (redirects admin login to the hardened 
 from club import admin_views as panel
 from club import views as club_views
 from core.views import healthz
-from core.wellknown import robots_txt, security_txt
+from core.wellknown import cyberpassport_txt, robots_txt, security_txt
 
 # Операционные страницы панели. Объявлены ДО admin.site.urls, иначе Django
 # отдаст их admin'у и получит 404. Префикс тот же, поэтому
@@ -36,6 +36,7 @@ urlpatterns = [
     path("healthz/", healthz, name="healthz"),
     # RFC 9116 + robots: где сообщать об уязвимостях и что не индексировать.
     path(".well-known/security.txt", security_txt, name="security_txt"),
+    path(".well-known/cyberpassport-verification.txt", cyberpassport_txt, name="cyberpassport_txt"),
     path("robots.txt", robots_txt, name="robots_txt"),
     path("", include("club.urls")),
     path("account/", include("accounts.urls")),

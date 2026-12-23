@@ -88,6 +88,9 @@ CSRF_TRUSTED_ORIGINS = list(dict.fromkeys(CSRF_TRUSTED_ORIGINS))
 # Значение задаётся один раз при деплое; здесь только нормализация.
 PUBLIC_HOST = env("PUBLIC_HOST", "").strip().rstrip("/")
 PUBLIC_URL = f"https://{PUBLIC_HOST}" if PUBLIC_HOST else ""
+# Токен подтверждения владения доменом (/.well-known/cyberpassport-verification.txt).
+# Задаётся при прохождении проверки CyberPassport на конкретном домене.
+CYBERPASSPORT_VERIFICATION = (env("CYBERPASSPORT_VERIFICATION", "") or "").strip()
 
 # The container always runs behind a TLS-terminating reverse proxy.
 USE_X_FORWARDED_HOST = True
